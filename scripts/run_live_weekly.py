@@ -50,6 +50,7 @@ def command_plan(args, run_dir: Path, weekly_root: Path) -> list[list[str]]:
     seed = run_dir / "ai-security-seed.json"
     ai = run_dir / "ai-security.json"
     traffic = run_dir / "artifactory-traffic.json"
+    enriched_report = run_dir / "data.enriched.json"
     traffic_report = run_dir / "data.traffic.json"
     economic_report = run_dir / "data.economic.json"
     snapshot_root = args.report_root / args.server / "snapshots" / "artifactory-traffic"
@@ -59,9 +60,16 @@ def command_plan(args, run_dir: Path, weekly_root: Path) -> list[list[str]]:
          "--raw-dir", str(raw)],
         [py, str(HERE / "build_report_from_live_evidence.py"), "--evidence", str(run_dir / "evidence.json"),
          "--raw-dir", str(raw), "--output", str(run_dir / "data.base.json")],
+        [py, str(HERE / "enrich_report_modules.py"), "--report", str(run_dir / "data.base.json"),
+         "--repositories", str(raw / "artifactory-repositories.json"),
+         "--storage", str(raw / "artifactory-storage.json"),
+         "--watches", str(raw / "xray-watches.json"),
+         "--policies", str(raw / "xray-policies.json"),
+         "--indexed", str(raw / "xray-indexed-repositories.json"),
+         "--violations", str(raw), "--output", str(enriched_report)],
         [py, str(HERE / "collect_artifactory_traffic.py"), "--server-id", args.server,
          "--snapshot-root", str(snapshot_root), "--output", str(traffic)],
-        [py, str(HERE / "apply_traffic_evidence.py"), "--report", str(run_dir / "data.base.json"),
+        [py, str(HERE / "apply_traffic_evidence.py"), "--report", str(enriched_report),
          "--traffic", str(traffic), "--output", str(traffic_report)],
         [py, str(HERE / "apply_economic_profile.py"), "--report", str(traffic_report),
          "--server", args.server, "--benchmark", str(HERE.parent / "benchmarks" / "forrester-tei-2026.json"),
@@ -144,6 +152,31 @@ def mark_period_completeness(path: Path, completeness: str) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
+def validate_full_report(report: dict) -> list[str]:
+    """Return promotion-blocking defects for evidence the run demonstrably collected."""
+    defects: list[str] = []
+    xray = report.get("xray") or {}
+    xray_metrics = {row.get("id"): row.get("value") for row in xray.get("metrics") or []}
+    required_xray = {"xray-unassigned-policies", "xray-covered-resources"}
+    missing_xray = sorted(required_xray - set(xray_metrics))
+    if xray.get("status") in {"available", "partial"} and missing_xray:
+        defects.append("Xray enrichment metrics missing: " + ", ".join(missing_xray))
+    if (xray_metrics.get("xray-applicable") or xray_metrics.get("xray-rescan-required")) and not xray.get("top_cves"):
+        defects.append("Xray applicability evidence exists but the CVE summary is empty")
+
+    curation = report.get("curation") or {}
+    curation_metrics = {row.get("id"): row.get("value") for row in curation.get("metrics") or []}
+    policy_blocks = dict(curation.get("top_block_reasons") or []).get("Policy violations", 0)
+    if policy_blocks and not curation.get("top_policies"):
+        defects.append("Curation policy violations exist but the blocking-policy summary is empty")
+
+    jas = report.get("jas") or {}
+    jas_metrics = {row.get("id") for row in jas.get("metrics") or []}
+    if jas.get("status") in {"available", "partial"} and "jas-configured-resources" not in jas_metrics:
+        defects.append("JAS enrichment metrics are missing")
+    return defects
+
+
 def progress(message: str) -> None:
     print(message, flush=True)
 
@@ -174,24 +207,24 @@ def main() -> int:
     try:
         progress("Brewing your JFrog Platform report. This usually takes 1 to 3 minutes, so this is a good time to grab a coffee.")
         progress("[1/5] Collecting Artifactory, Curation and Xray evidence")
-        run(commands[0], True, diagnostics); run(commands[1], True, diagnostics)
+        run(commands[0], True, diagnostics); run(commands[1], True, diagnostics); run(commands[2], True, diagnostics)
         progress("[2/5] Collecting traffic, AI security, access and AppTrust posture in parallel")
         traffic_ok, skill_ok, access_ok, apptrust_ok = run_parallel(
-            [(commands[2], False), (commands[5], False), (commands[6], False), (commands[7], False)], diagnostics
+            [(commands[3], False), (commands[6], False), (commands[7], False), (commands[8], False)], diagnostics
         )
         if traffic_ok:
-            run(commands[3], True, diagnostics)
+            run(commands[4], True, diagnostics)
         else:
-            shutil.copyfile(run_dir / "data.base.json", run_dir / "data.traffic.json")
+            shutil.copyfile(run_dir / "data.enriched.json", run_dir / "data.traffic.json")
         progress("[3/5] Applying the optional external benchmark context")
-        run(commands[4], True, diagnostics)
+        run(commands[5], True, diagnostics)
         ai_path = run_dir / "ai-security.json"
         if not ai_path.exists(): shutil.copyfile(run_dir / "ai-security-seed.json", ai_path)
         if not skill_ok:
             value = json.loads(ai_path.read_text(encoding="utf-8")); value["status"] = "partial"
             value.setdefault("limitations", []).append("Skills security collection failed; see collection diagnostics.")
             ai_path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
-        merge = commands[8]
+        merge = commands[9]
         if not access_ok:
             merge = [part for part in merge if part not in ("--access-governance-evidence", str(run_dir / "access-governance.json"))]
         if not apptrust_ok:
@@ -199,14 +232,16 @@ def main() -> int:
         run(merge, True, diagnostics)
         mark_period_completeness(run_dir / "data.current.json", args.period_completeness)
         progress("[4/5] Validating comparable week-over-week trends")
-        run(commands[9], True, diagnostics)
-        progress("[5/5] Rendering and validating the fixed report template")
         run(commands[10], True, diagnostics)
+        progress("[5/5] Rendering and validating the fixed report template")
+        run(commands[11], True, diagnostics)
     finally:
         diagnostics_path.write_text(json.dumps(diagnostics, indent=2) + "\n", encoding="utf-8")
     report = json.loads((run_dir / "data.json").read_text(encoding="utf-8"))
-    if report.get("schema_version") != "0.3" or not (run_dir / "report.html").stat().st_size:
-        raise RuntimeError("report validation failed")
+    defects = validate_full_report(report)
+    if report.get("schema_version") != "0.3" or not (run_dir / "report.html").stat().st_size or defects:
+        detail = "; ".join(defects) if defects else "schema or rendered artifact invalid"
+        raise RuntimeError(f"report validation failed: {detail}")
     period_dir.mkdir(parents=True, exist_ok=True)
     pointer = {"schema_version": "1.0", "period_key": args.period_key, "run_directory": str(run_dir),
                "promoted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "validation_status": "passed"}

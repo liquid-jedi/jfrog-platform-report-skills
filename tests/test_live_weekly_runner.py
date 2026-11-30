@@ -61,6 +61,7 @@ class LiveWeeklyRunnerTests(unittest.TestCase):
             collector = commands[0]
             self.assertEqual(collector[collector.index("--timezone") + 1], "UTC")
             self.assertIn("collect_artifactory_traffic.py", names)
+            self.assertIn("enrich_report_modules.py", names)
             self.assertIn("apply_traffic_evidence.py", names)
             self.assertIn("apply_economic_profile.py", names)
             economic = commands[names.index("apply_economic_profile.py")]
@@ -73,6 +74,25 @@ class LiveWeeklyRunnerTests(unittest.TestCase):
             self.assertIn("ai-security.json", " ".join(merge))
             self.assertIn("--apptrust-evidence", merge)
             self.assertIn("apptrust.json", " ".join(merge))
+            enrich = commands[names.index("enrich_report_modules.py")]
+            self.assertEqual(Path(enrich[enrich.index("--violations") + 1]).name, "raw")
+            traffic_apply = commands[names.index("apply_traffic_evidence.py")]
+            self.assertIn("data.enriched.json", " ".join(traffic_apply))
+
+    def test_validation_rejects_missing_enrichment_summaries(self):
+        report = {
+            "xray": {"status": "available", "metrics": [
+                {"id": "xray-applicable", "value": 3},
+                {"id": "xray-rescan-required", "value": 0},
+            ], "top_cves": []},
+            "curation": {"metrics": [], "top_block_reasons": [["Policy violations", 2]], "top_policies": []},
+            "jas": {"status": "available", "metrics": []},
+        }
+        defects = WEEKLY.validate_full_report(report)
+        self.assertTrue(any("Xray enrichment" in item for item in defects))
+        self.assertTrue(any("CVE summary" in item for item in defects))
+        self.assertTrue(any("blocking-policy" in item for item in defects))
+        self.assertTrue(any("JAS enrichment" in item for item in defects))
 
     def test_period_completeness_is_persisted_for_trend_validation(self):
         with tempfile.TemporaryDirectory() as temp:

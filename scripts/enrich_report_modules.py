@@ -14,6 +14,21 @@ def load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def load_violations(path: Path | None) -> list[dict]:
+    """Load one violation response or every deterministic page in a raw directory."""
+    if path is None:
+        return []
+    paths = sorted(path.glob("xray-violations-*.json")) if path.is_dir() else [path]
+    rows: list[dict] = []
+    for item in paths:
+        payload = load(item)
+        if isinstance(payload, dict):
+            rows.extend(payload.get("violations") or [])
+        elif isinstance(payload, list):
+            rows.extend(payload)
+    return rows
+
+
 def metric(mid, label, value, unit, classification, source, formula="API field"):
     return {"id": mid, "label": label, "value": value, "unit": unit,
             "classification": classification, "source": source, "formula": formula}
@@ -86,13 +101,10 @@ def main() -> int:
     watches_payload = load(args.watches)
     policies_payload = load(args.policies)
     indexed_payload = load(args.indexed)
-    raw_violations = load(args.violations) if args.violations else []
+    raw_violations = load_violations(args.violations)
     ai_evidence = load(args.ai_catalog_evidence) if args.ai_catalog_evidence else None
     runtime_evidence = load(args.runtime_evidence) if args.runtime_evidence else None
     access_evidence = load(args.access_governance_evidence) if args.access_governance_evidence else None
-    if isinstance(raw_violations, dict):
-        raw_violations = raw_violations.get("violations") or []
-
     watches = watches_payload if isinstance(watches_payload, list) else watches_payload.get("watches", [])
     policies = policies_payload if isinstance(policies_payload, list) else policies_payload.get("result", [])
     indexed = indexed_payload.get("indexed_repos", [])

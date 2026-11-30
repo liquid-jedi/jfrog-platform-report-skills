@@ -1,4 +1,6 @@
 import importlib.util
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +11,13 @@ SPEC.loader.exec_module(ENRICH)
 
 
 class EnrichmentTests(unittest.TestCase):
+    def test_violation_directory_merges_pages_in_filename_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "xray-violations-000002.json").write_text(json.dumps({"violations": [{"id": 2}]}))
+            (root / "xray-violations-000001.json").write_text(json.dumps({"violations": [{"id": 1}]}))
+            self.assertEqual([row["id"] for row in ENRICH.load_violations(root)], [1, 2])
+
     def test_cross_watch_occurrences_are_not_double_counted(self):
         common = {
             "issue_id": "XRAY-1",

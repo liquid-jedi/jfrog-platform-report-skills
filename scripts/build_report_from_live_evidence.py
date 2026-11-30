@@ -83,6 +83,15 @@ def main() -> int:
     curation_types = Counter(str(row.get("package_type") or "unknown") for row in curation_rows)
     block_reasons = Counter(str(row.get("reason") or "Unknown") for row in blocked)
     top_blocked_count = Counter((str(row.get("package_name") or "Unknown"), str(row.get("package_type") or "unknown")) for row in blocked)
+    blocking_policies = Counter()
+    for row in blocked:
+        for policy in row.get("policies") or []:
+            if isinstance(policy, dict):
+                name = policy.get("policy_name") or policy.get("name")
+            else:
+                name = policy
+            if name:
+                blocking_policies[str(name)] += 1
     by_user = {}
     for row in curation_rows:
         name = str(row.get("username") or row.get("user_mail") or "").strip()
@@ -233,7 +242,8 @@ def main() -> int:
                      "metrics": curation_metrics, "events_by_package_type": curation_types.most_common(),
                      "top_block_reasons": block_reasons.most_common(10),
                      "top_blocked": [{"package": name, "ecosystem": ecosystem, "count": count} for (name, ecosystem), count in top_blocked_count.most_common(10)],
-                     "top_users": top_users, "top_policies": [], "show_configuration": False,
+                     "top_users": top_users, "top_policies": blocking_policies.most_common(10),
+                     "show_configuration": False,
                      "interpretation": [curation_label]},
         "xray": {"status": "available", "metrics": xray_metrics,
                  "policy_types": dict(Counter(str(row.get("type") or "unknown") for row in policies)),
