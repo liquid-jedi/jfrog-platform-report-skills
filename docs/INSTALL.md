@@ -150,6 +150,20 @@ The skill asks one decision at a time. Public examples use only generic instance
 7. **Review the summary.** Confirm the instance, period, scope, timezone, destination
    and any approved backfill with `Y` before read-only collection begins.
 
+## Generate a dashboard with selected sections
+
+The stable build supports one-off section selection; the nightly build is not required.
+Name the sections in the initial prompt:
+
+```text
+Generate a weekly JFrog Platform dashboard with only Artifactory, Xray and Curation sections
+```
+
+The agent validates the requested sections and does not ask for the scope again. To
+choose interactively instead, use the normal prompt, select **Custom**, then select
+**Artifactory**, **Xray** and **Curation**. The workflow collects and validates the
+available evidence model, but the rendered dashboard contains only the selected sections.
+
 ## Alternative global Skills installation
 
 This is separate from APM and requires Node.js:
@@ -181,9 +195,13 @@ Commit `apm.yml` and `apm.lock.yaml` together in a shared workspace.
 
 ## Test the modular nightly preview
 
-The nightly channel is for evaluation, not production reporting. Normal unpinned APM
-installs and upgrades continue to resolve the production-ready default branch. Nightly
-testers must opt in with the exact immutable prerelease tag.
+The nightly channel is for evaluating reusable, file-based report profiles—not ordinary
+section selection and not production reporting. Use the stable build for a one-off
+Artifactory + Xray + Curation dashboard. Use the nightly only when testing a profile that
+should repeatedly apply the same visible sections, optional collectors and supported
+repository or JFrog Project scope. Normal unpinned APM installs and upgrades continue to
+resolve the production-ready default branch. Nightly testers must opt in with the exact
+immutable prerelease tag and use a separate APM project.
 
 Create an isolated APM project:
 

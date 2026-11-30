@@ -5,7 +5,7 @@
 _Generate a weekly JFrog Platform dashboard with your AI agent._
 
 [![Agent Skill](https://img.shields.io/badge/AGENT%20SKILL-JFROG%20PLATFORM%20DASHBOARD-2ea043?style=for-the-badge&labelColor=555555)](SKILL.md)
-[![Release](https://img.shields.io/badge/RELEASE-v1.6.5-2ea043?style=for-the-badge&labelColor=555555)](https://github.com/liquid-jedi/jfrog-platform-report-skills/releases/tag/v1.6.5)
+[![Release](https://img.shields.io/badge/RELEASE-v1.6.6-2ea043?style=for-the-badge&labelColor=555555)](https://github.com/liquid-jedi/jfrog-platform-report-skills/releases/tag/v1.6.6)
 [![Supported OS](https://img.shields.io/badge/OS-MACOS%20%7C%20LINUX%20%7C%20WSL-2ea043?style=for-the-badge&labelColor=555555)](#requirements)
 [![License](https://img.shields.io/badge/LICENSE-APACHE--2.0-2ea043?style=for-the-badge&labelColor=555555)](LICENSE)
 
@@ -150,6 +150,17 @@ CLI or `agy` for Antigravity CLI. Then enter this prompt in the agent chat:
 ```text
 Generate weekly JFrog Platform dashboard
 ```
+
+To render only selected product sections, name them in the same prompt. For example:
+
+```text
+Generate a weekly JFrog Platform dashboard with only Artifactory, Xray and Curation sections
+```
+
+Alternatively, use the normal prompt, choose **Custom** for the report scope, and select
+Artifactory, Xray and Curation. Section selection is available in the stable build; the
+nightly is not required. The workflow still collects and validates available evidence,
+then renders only the selected sections.
 
 ### 5. First-run walkthrough
 
