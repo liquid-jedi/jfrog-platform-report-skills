@@ -8,7 +8,7 @@ description: >-
   full-platform, and offline fixture modes. Do not use for a security-only CISO report.
 metadata:
   role: workflow
-  version: "1.6.4"
+  version: "1.6.5"
 ---
 
 # JFrog Platform Dashboard Skill
