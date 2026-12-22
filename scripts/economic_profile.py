@@ -62,18 +62,25 @@ def validate_profile(profile: dict, server: str) -> None:
 
 def benchmark_context(benchmark: dict, profile: dict | None = None, profile_path: Path | None = None) -> dict:
     return {
-        "status": "benchmark", "classification": "benchmark", "currency": "USD",
-        "title": benchmark["title"],
-        "source": {"id": benchmark["id"], "publisher": benchmark["publisher"],
-                   "study_context": benchmark["study_context"]},
-        "summary": benchmark["three_year_risk_adjusted"],
-        "benefit_categories": benchmark["benefit_categories_pv_usd"],
-        "composite": benchmark["composite"],
-        "methodology_inputs": benchmark.get("projection_defaults", {}),
+        "status": "effectiveness", "classification": "derived", "currency": None,
+        "title": "Platform effectiveness and value realization",
+        "source": {"type": "jfrog_platform_report", "note": "Uses classified JFrog metrics already present in this report."},
+        "summary": {}, "benefit_categories": {},
+        "external_benchmark": {
+            "status": "benchmark", "classification": "benchmark", "currency": "USD",
+            "title": benchmark["title"],
+            "source": {"id": benchmark["id"], "publisher": benchmark["publisher"],
+                       "study_context": benchmark["study_context"]},
+            "summary": benchmark["three_year_risk_adjusted"],
+            "benefit_categories": benchmark["benefit_categories_pv_usd"],
+            "composite": benchmark["composite"],
+            "methodology_inputs": benchmark.get("projection_defaults", {}),
+            "disclaimer": benchmark["applicability_note"],
+        },
         "profile": {"status": (profile or {}).get("status", "not_configured"),
                     "path": str(profile_path) if profile_path else None,
                     "applied": False},
-        "disclaimer": benchmark["applicability_note"],
+        "disclaimer": "Effectiveness is based on classified platform metrics. Financial ROI is unavailable until an authorized business owner supplies an investment basis.",
         "assumptions": [], "scenarios": {}, "unavailable_models": [],
     }
 
@@ -82,10 +89,21 @@ def validate_approved(profile: dict) -> None:
     require(profile["status"] == "customer_approved", "only an approved profile can produce customer projections")
     currency = profile.get("currency")
     require(isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency), "currency must be a three-letter uppercase code")
-    require(Decimal("0") <= dec(profile.get("discount_rate", -1)) <= Decimal("1"), "discount_rate must be between 0 and 1")
     costs = profile.get("costs") or {}
-    for key in ("implementation_one_time", "annual_jfrog_license", "annual_professional_services", "annual_internal_platform_labor"):
-        require(dec(costs.get(key, -1)) >= 0, f"invalid cost: {key}")
+    if costs or profile.get("discount_rate") is not None:
+        require(Decimal("0") <= dec(profile.get("discount_rate", -1)) <= Decimal("1"),
+                "discount_rate must be between 0 and 1 when an investment basis is supplied")
+    supported_costs = (
+        "one_time_enablement", "one_time_internal_enablement_labor",
+        "annual_subscription", "annual_customer_operations_labor",
+        "annual_professional_services", "annual_training_change_management",
+        # Backward-compatible names from profiles created before SaaS-first modeling.
+        "implementation_one_time", "implementation_internal_labor",
+        "annual_jfrog_license", "annual_internal_platform_labor",
+    )
+    for key in supported_costs:
+        if key in costs:
+            require(dec(costs[key]) >= 0, f"invalid cost: {key}")
     models = profile.get("benefit_models")
     require(isinstance(models, list) and models, "approved profile requires at least one benefit model")
     seen: set[str] = set()
@@ -144,20 +162,29 @@ def projected_context(profile: dict, benchmark: dict, profile_path: Path) -> dic
             "adoption_coverage": row["adoption_coverage"], "realization_factor": row["realization_factor"],
             "risk_adjustment": str(risk_adjustment), "scenarios": {k: money(v) for k, v in scenarios.items()},
             "confidence": row.get("confidence", "low"),
+            "formula": "baseline_units × value_per_unit × adoption_coverage × realization_factor × (1 - risk_adjustment) × scenario_factor",
+            "assumptions": row.get("assumptions") or ["Customer-approved baseline, coverage and realization inputs remain valid for the scenario period."],
+            "applicability": row.get("applicability") or "Only the customer-approved scope represented by this model.",
+            "data_gaps": row.get("data_gaps") or [],
         })
-    costs = profile["costs"]
-    one_time = dec(costs["implementation_one_time"])
-    annual_cost = sum((dec(costs[key]) for key in (
-        "annual_jfrog_license", "annual_professional_services", "annual_internal_platform_labor"
+    costs = profile.get("costs") or {}
+    has_investment_basis = bool(costs)
+    one_time = (dec(costs.get("one_time_enablement", costs.get("implementation_one_time", 0))) +
+                dec(costs.get("one_time_internal_enablement_labor", costs.get("implementation_internal_labor", 0))))
+    annual_cost = sum((dec(value) for value in (
+        costs.get("annual_subscription", costs.get("annual_jfrog_license", 0)),
+        costs.get("annual_customer_operations_labor", costs.get("annual_internal_platform_labor", 0)),
+        costs.get("annual_professional_services", 0),
+        costs.get("annual_training_change_management", 0),
     )), Decimal("0"))
     annual_benefit = totals["expected"]
-    net_annual = annual_benefit - annual_cost
+    net_annual = annual_benefit - annual_cost if has_investment_basis else None
     three_benefit = annual_benefit * 3
-    three_cost = one_time + annual_cost * 3
-    rate = dec(profile["discount_rate"])
-    npv = -one_time + sum(net_annual / ((Decimal("1") + rate) ** year) for year in (1, 2, 3))
-    roi = None if three_cost == 0 else (three_benefit - three_cost) / three_cost * 100
-    payback = None if annual_benefit == 0 else (one_time + annual_cost) / annual_benefit
+    three_cost = one_time + annual_cost * 3 if has_investment_basis else None
+    rate = dec(profile.get("discount_rate", 0))
+    npv = None if not has_investment_basis else -one_time + sum(net_annual / ((Decimal("1") + rate) ** year) for year in (1, 2, 3))
+    roi = None if not has_investment_basis or three_cost == 0 else (three_benefit - three_cost) / three_cost * 100
+    payback = None if not has_investment_basis or annual_benefit == 0 else (one_time + annual_cost) / annual_benefit
     confidence_rank = {"low": 0, "medium": 1, "high": 2}
     confidence = min(
         (row.get("confidence", "low") for row in profile["benefit_models"] if row.get("enabled", True)),
@@ -171,12 +198,26 @@ def projected_context(profile: dict, benchmark: dict, profile_path: Path) -> dic
         "profile": {"status": profile["status"], "mode": profile["mode"], "path": str(profile_path),
                     "effective_from": profile.get("effective_from"), "approved_by": profile.get("approved_by"),
                     "approved_at": profile.get("approved_at"), "applied": True},
-        "summary": {"annual_benefit": money(annual_benefit), "annual_cost": money(annual_cost),
-                    "net_annual_benefit": money(net_annual), "three_year_benefit": money(three_benefit),
-                    "three_year_cost": money(three_cost), "npv": money(npv),
+        "external_benchmark": {
+            "status": "benchmark", "classification": "benchmark", "currency": "USD",
+            "title": benchmark["title"],
+            "source": {"id": benchmark["id"], "publisher": benchmark["publisher"],
+                       "study_context": benchmark["study_context"]},
+            "summary": benchmark["three_year_risk_adjusted"],
+            "benefit_categories": benchmark["benefit_categories_pv_usd"],
+            "composite": benchmark["composite"],
+            "methodology_inputs": benchmark.get("projection_defaults", {}),
+            "disclaimer": benchmark["applicability_note"],
+        },
+        "summary": {"annual_benefit": money(annual_benefit),
+                    "annual_cost": money(annual_cost) if has_investment_basis else None,
+                    "net_annual_benefit": money(net_annual) if net_annual is not None else None,
+                    "three_year_benefit": money(three_benefit),
+                    "three_year_cost": money(three_cost) if three_cost is not None else None,
+                    "npv": money(npv) if npv is not None else None,
                     "roi_percent": None if roi is None else money(roi),
                     "payback_years": None if payback is None else money(payback),
-                    "discount_rate": str(rate)},
+                    "discount_rate": str(rate), "investment_basis_supplied": has_investment_basis},
         "scenarios": {k: money(v) for k, v in totals.items()},
         "benefit_categories": {k: money(v) for k, v in sorted(by_category.items())},
         "projections": projections,
@@ -184,7 +225,9 @@ def projected_context(profile: dict, benchmark: dict, profile_path: Path) -> dic
         "formula": "baseline × value per unit × adoption coverage × realization factor × (1 - risk adjustment) × scenario factor",
         "confidence": confidence,
         "unavailable_models": [],
-        "disclaimer": "Projected scenario, not an observed customer result. Actual realization requires financial validation.",
+        "disclaimer": ("Projected value scenario, not an observed customer result. " +
+                       ("ROI uses the approved investment basis." if has_investment_basis else
+                        "Financial ROI, NPV and payback are unavailable because no investment basis was supplied.")),
         "fx": None if currency == "USD" else {"usd_to_profile_currency_rate": profile["usd_to_profile_currency_rate"],
                                                 "as_of": profile["fx_as_of"], "source": profile["fx_source"]},
     }

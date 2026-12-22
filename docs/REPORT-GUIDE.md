@@ -105,12 +105,13 @@ complete bounded logs exist. A single cumulative value remains a baseline.
 | Criticality and maturity | Which applications are critical, high, production or end of life? | Prioritizes governance by business and lifecycle context |
 | Ownership gaps | Which applications, especially critical ones, have no owner? | Makes accountability gaps visible before release decisions |
 | Release stages and promotions | Which versions are trusted, promoted, failed or rejected? | Connects delivery flow to release-governance outcomes |
-| Evidence predicates | Which release records are verified or unverified? | Qualifies trust in release-gate decisions |
+| Evidence availability | Can release Evidence verification be measured from a supported source? | Prevents an evidence-subject path from being mistaken for verified Evidence records |
 
 The collector fully paginates application inventory and enriches high-value applications.
 If detail enrichment is unsupported or truncated, complete application inventory remains
-visible while versions, promotions and evidence are marked unavailable. A partial detail
-count is never published. Application-specific vulnerability impact is not inferred without a
+visible while versions and promotions are marked unavailable. Application-version Evidence
+verification requires a separate supported Evidence API collector and remains unavailable
+when it is not supplied. A partial detail count is never published. Application-specific vulnerability impact is not inferred without a
 deterministic Xray-to-artifact/build-to-application relationship.
 
 ### AI security
@@ -147,24 +148,31 @@ security result.
 | Applicable vulnerabilities | Which findings are actionable in context? | Reduces remediation noise |
 | Applicable with a fix | Which actionable findings have a remediation path? | Prioritizes engineering work |
 | Secrets, IaC and SAST findings | Which advanced scanners found open issues? | Extends risk visibility beyond dependency CVEs |
+| Source commit scan events | Which repository and branch commits were scanned during the week? | Separates actual period scan activity from current configuration |
+| Source CVEs with a fix | Which source-scan findings expose at least one fixed version? | Creates a deterministic remediation queue without treating it as binary Xray backlog |
 
 JAS context can refine prioritization, but it is not added to Xray occurrence totals.
+Secrets, IaC and SAST are displayed only when those fields are returned by at least one
+period scan result. A missing field is labelled unavailable, not zero.
 
 ### Runtime security
 
 | Tile or panel | What it answers | Why it matters |
 |---|---|---|
-| Running images | What is present in production? | Narrows posture to deployed workloads |
-| Applicable findings | Which findings affect running workloads? | Connects remediation to actual exposure |
+| Running images and Xray scan coverage | What is present now, and how much of that inventory is scanned? | Narrows posture to deployed workloads and exposes visibility gaps |
+| Critical/high occurrences on riskiest tags | Where does severe vulnerability exposure appear on the riskiest running image tags? | Supports workload-focused prioritization without calling occurrences distinct CVEs |
+| Critical applicable images | Which running images carry a critical applicable-CVE signal? | Connects remediation to actual exposure |
 | Malicious packages and integrity violations | Is there an urgent runtime signal? | Supports immediate escalation |
-| Running-image trend | Is production exposure improving? | Tracks change without treating current state as historical evidence |
+| Untrusted registries | Which running-image records are outside configured trusted registries? | Highlights provenance and policy gaps |
 
-### External Forrester benchmark
-
-The optional final section shows the Forrester TEI composite strictly as external
-research. It is not customer ROI, is not derived from collected JFrog evidence and is
-not a claim about realized savings. Users can include or exclude it when selecting
-report sections. The weekly workflow does not request finance-owned assumptions.
+Runtime is a separately timestamped current-state snapshot. It is not attributed to a
+backdated weekly period. A trend becomes valid only after two or more successful archived
+snapshots; the collector never reconstructs prior Runtime state from today's inventory.
+The standard run enriches at most ten top-risk images. Each selected Runtime repository
+and tag is resolved to an exact Docker `manifest.json` through Artifactory before Xray
+fix versions are counted. Deleted tags, external registries and unindexed manifests stay
+visible as enrichment failures. Fixable counts therefore describe only successfully
+enriched images and never the complete Runtime estate.
 
 ### Recommendations
 

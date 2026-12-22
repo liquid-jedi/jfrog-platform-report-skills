@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time as monotonic_time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timezone
@@ -52,8 +54,8 @@ def command_plan(args, run_dir: Path, weekly_root: Path) -> list[list[str]]:
     traffic = run_dir / "artifactory-traffic.json"
     enriched_report = run_dir / "data.enriched.json"
     traffic_report = run_dir / "data.traffic.json"
-    economic_report = run_dir / "data.economic.json"
     snapshot_root = args.report_root / args.server / "snapshots" / "artifactory-traffic"
+    runtime_snapshot_root = args.report_root / args.server / "snapshots" / "runtime"
     commands = [
         [py, str(HERE / "collect_live.py"), "--server", args.server, "--date-from", args.date_from,
          "--date-to", args.date_to, "--timezone", args.timezone, "--cadence", "weekly", "--output", str(run_dir / "evidence.json"),
@@ -71,19 +73,24 @@ def command_plan(args, run_dir: Path, weekly_root: Path) -> list[list[str]]:
          "--snapshot-root", str(snapshot_root), "--output", str(traffic)],
         [py, str(HERE / "apply_traffic_evidence.py"), "--report", str(enriched_report),
          "--traffic", str(traffic), "--output", str(traffic_report)],
-        [py, str(HERE / "apply_economic_profile.py"), "--report", str(traffic_report),
-         "--server", args.server, "--benchmark", str(HERE.parent / "benchmarks" / "forrester-tei-2026.json"),
-         "--profile-snapshot", str(run_dir / "economic-profile.snapshot.json"),
-         "--output", str(economic_report)],
         [py, str(HERE / "collect_skill_security.py"), "--server-id", args.server, "--evidence", str(seed),
          "--output", str(ai), "--all-skills"],
         [py, str(HERE / "collect_access_governance.py"), "--server-id", args.server,
          "--output", str(run_dir / "access-governance.json")],
         [py, str(HERE / "collect_apptrust.py"), "--server-id", args.server,
          "--raw-dir", str(raw / "apptrust"), "--output", str(run_dir / "apptrust.json")],
-        [py, str(HERE / "merge_current_evidence.py"), "--report", str(economic_report),
+        [py, str(HERE / "collect_source_security.py"), "--server-id", args.server,
+         "--date-from", args.date_from, "--date-to", args.date_to,
+         "--raw-dir", str(raw / "source-security"), "--output", str(run_dir / "source-security.json")],
+        [py, str(HERE / "collect_runtime_security.py"), "--server-id", args.server,
+         "--raw-dir", str(raw / "runtime"), "--output", str(run_dir / "runtime.json"),
+         "--snapshot-root", str(runtime_snapshot_root), "--period-key", args.period_key,
+         "--enrich-top", str(args.runtime_enrich_top)],
+        [py, str(HERE / "merge_current_evidence.py"), "--report", str(traffic_report),
          "--ai-catalog-evidence", str(ai), "--access-governance-evidence", str(run_dir / "access-governance.json"),
          "--apptrust-evidence", str(run_dir / "apptrust.json"),
+         "--source-security-evidence", str(run_dir / "source-security.json"),
+         "--runtime-evidence", str(run_dir / "runtime.json"),
          "--output", str(run_dir / "data.current.json")],
         [py, str(HERE / "apply_weekly_trends.py"), "--report", str(run_dir / "data.current.json"),
          "--weekly-root", str(weekly_root), "--month", args.month, "--timezone", args.timezone,
@@ -93,6 +100,14 @@ def command_plan(args, run_dir: Path, weekly_root: Path) -> list[list[str]]:
          "--modules", args.modules],
     ]
     return commands
+
+
+def selected_modules(value: str) -> set[str]:
+    if value.strip().lower() in {"all", "full"}:
+        return {"executive", "trend", "curation", "artifactory", "xray", "apptrust",
+                "ai-security", "access", "jas", "runtime",
+                "recommendations", "evidence"}
+    return {item.strip() for item in value.split(",") if item.strip()}
 
 
 def ai_seed(path: Path, supplied: Path | None) -> None:
@@ -181,14 +196,61 @@ def progress(message: str) -> None:
     print(message, flush=True)
 
 
+def collection_preflight(args) -> tuple[Path, dict]:
+    if args.preflight_plan:
+        path = args.preflight_plan
+    else:
+        handle, name = tempfile.mkstemp(prefix="jfrog-platform-preflight-", suffix=".json")
+        os.close(handle)
+        Path(name).unlink(missing_ok=True)
+        path = Path(name)
+        subprocess.run([
+            sys.executable, str(HERE / "preflight_collection.py"), "--server", args.server,
+            "--date-from", args.date_from, "--date-to", args.date_to, "--output", str(path),
+        ], check=True)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    expected = {"server_id": args.server, "date_from": args.date_from, "date_to": args.date_to}
+    if any(plan.get(key) != value for key, value in expected.items()):
+        raise RuntimeError("collection preflight does not match the selected server and period")
+    return path, plan
+
+
+def print_large_collection_prompt(path: Path, plan: dict) -> None:
+    estimate = plan["estimate"]
+    print("Large collection detected. No full evidence collection has started.", flush=True)
+    for item in plan["workloads"]:
+        if item.get("large"):
+            raw = item.get("estimated_raw_bytes")
+            raw_text = f", about {raw / 1024 ** 3:.2f} GiB raw" if raw else ""
+            print(f"• {item['label']}: {item['total_rows']:,} rows, {item['estimated_pages']:,} pages{raw_text}", flush=True)
+    print(f"• Estimated API time: {estimate['elapsed_minutes_low']}–{estimate['elapsed_minutes_high']} minutes (rough, not an SLA)", flush=True)
+    print("• Agent tokens: raw rows stay out of model context, so token use is not proportional to rows; an exact count cannot be predicted.", flush=True)
+    print("• Full mode can consume substantial JFrog read capacity, network, disk and memory. Partial pagination is never promoted.", flush=True)
+    print(f"Preflight plan: {path}", flush=True)
+    print(f"Acknowledgement fingerprint: {plan['fingerprint']}", flush=True)
+    print("Ask the user to choose Full collection or Cancel. Resume Full only with --collection-mode full "
+          f"--preflight-plan {path} --large-collection-ack {plan['fingerprint']}", flush=True)
+
+
+def large_collection_authorized(args, plan: dict) -> bool:
+    return not plan.get("large_collection") or (
+        args.collection_mode == "full" and args.large_collection_ack == plan.get("fingerprint")
+    )
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Generate and promote one live weekly JFrog Platform report")
     p.add_argument("--server", required=True); p.add_argument("--date-from", required=True); p.add_argument("--date-to", required=True)
     p.add_argument("--period-key", required=True); p.add_argument("--month", required=True)
     p.add_argument("--timezone", default="UTC"); p.add_argument("--report-root", required=True, type=Path)
-    p.add_argument("--modules", default="all", help="Comma-separated report section IDs; collection remains complete")
+    p.add_argument("--modules", default="full", help="Full or comma-separated dashboard section IDs")
     p.add_argument("--ai-catalog-seed", type=Path, help="Optional same-run supported MCP/model/plugin registry evidence")
     p.add_argument("--period-completeness", choices=("complete", "week_to_date", "explicit"), default="complete")
+    p.add_argument("--collection-mode", choices=("auto", "full"), default="auto")
+    p.add_argument("--preflight-plan", type=Path)
+    p.add_argument("--large-collection-ack")
+    p.add_argument("--runtime-enrich-top", type=int, default=10,
+                   help="Bounded number of top-risk Runtime images to resolve through Artifactory and Xray; use 0 to disable")
     p.add_argument("--run-id"); p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     args.date_from, args.date_to = normalize_period(args.date_from, args.date_to, args.timezone)
@@ -200,7 +262,13 @@ def main() -> int:
     if args.dry_run:
         print(json.dumps({"run_directory": str(run_dir), "commands": commands}, indent=2)); return 0
 
+    preflight_path, preflight = collection_preflight(args)
+    if not large_collection_authorized(args, preflight):
+        print_large_collection_prompt(preflight_path, preflight)
+        return 20
+
     (run_dir / "raw").mkdir(parents=True, exist_ok=False)
+    shutil.copyfile(preflight_path, run_dir / "collection-preflight.json")
     ai_seed(run_dir / "ai-security-seed.json", args.ai_catalog_seed)
     diagnostics: list[dict] = []
     diagnostics_path = run_dir / "collection-diagnostics.json"
@@ -208,33 +276,53 @@ def main() -> int:
         progress("Brewing your JFrog Platform report. This usually takes 1 to 3 minutes, so this is a good time to grab a coffee.")
         progress("[1/5] Collecting Artifactory, Curation and Xray evidence")
         run(commands[0], True, diagnostics); run(commands[1], True, diagnostics); run(commands[2], True, diagnostics)
-        progress("[2/5] Collecting traffic, AI security, access and AppTrust posture in parallel")
-        traffic_ok, skill_ok, access_ok, apptrust_ok = run_parallel(
-            [(commands[3], False), (commands[6], False), (commands[7], False), (commands[8], False)], diagnostics
-        )
+        enabled = selected_modules(args.modules)
+        progress("[2/5] Collecting selected optional posture modules in parallel")
+        optional = [("traffic", commands[3], False)]
+        if "ai-security" in enabled:
+            optional.append(("skill", commands[5], False))
+        if "access" in enabled:
+            optional.append(("access", commands[6], False))
+        if "apptrust" in enabled:
+            optional.append(("apptrust", commands[7], False))
+        if "jas" in enabled:
+            optional.append(("source-security", commands[8], False))
+        if "runtime" in enabled:
+            optional.append(("runtime", commands[9], False))
+        optional_results = run_parallel([(command, required) for _, command, required in optional], diagnostics)
+        outcome = {name: ok for (name, _command, _required), ok in zip(optional, optional_results)}
+        traffic_ok = outcome["traffic"]
+        skill_ok = outcome.get("skill", False)
+        access_ok = outcome.get("access", False)
+        apptrust_ok = outcome.get("apptrust", False)
+        source_security_ok = outcome.get("source-security", False)
+        runtime_ok = outcome.get("runtime", False)
         if traffic_ok:
             run(commands[4], True, diagnostics)
         else:
             shutil.copyfile(run_dir / "data.enriched.json", run_dir / "data.traffic.json")
-        progress("[3/5] Applying the optional external benchmark context")
-        run(commands[5], True, diagnostics)
+        progress("[3/5] Merging selected current-state posture")
         ai_path = run_dir / "ai-security.json"
         if not ai_path.exists(): shutil.copyfile(run_dir / "ai-security-seed.json", ai_path)
-        if not skill_ok:
+        if "ai-security" in enabled and not skill_ok:
             value = json.loads(ai_path.read_text(encoding="utf-8")); value["status"] = "partial"
             value.setdefault("limitations", []).append("Skills security collection failed; see collection diagnostics.")
             ai_path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
-        merge = commands[9]
-        if not access_ok:
+        merge = commands[10]
+        if "access" not in enabled or not access_ok:
             merge = [part for part in merge if part not in ("--access-governance-evidence", str(run_dir / "access-governance.json"))]
-        if not apptrust_ok:
+        if "apptrust" not in enabled or not apptrust_ok:
             merge = [part for part in merge if part not in ("--apptrust-evidence", str(run_dir / "apptrust.json"))]
+        if "jas" not in enabled or not source_security_ok:
+            merge = [part for part in merge if part not in ("--source-security-evidence", str(run_dir / "source-security.json"))]
+        if "runtime" not in enabled or not runtime_ok:
+            merge = [part for part in merge if part not in ("--runtime-evidence", str(run_dir / "runtime.json"))]
         run(merge, True, diagnostics)
         mark_period_completeness(run_dir / "data.current.json", args.period_completeness)
         progress("[4/5] Validating comparable week-over-week trends")
-        run(commands[10], True, diagnostics)
-        progress("[5/5] Rendering and validating the fixed report template")
         run(commands[11], True, diagnostics)
+        progress("[5/5] Rendering and validating the fixed report template")
+        run(commands[12], True, diagnostics)
     finally:
         diagnostics_path.write_text(json.dumps(diagnostics, indent=2) + "\n", encoding="utf-8")
     report = json.loads((run_dir / "data.json").read_text(encoding="utf-8"))

@@ -8,7 +8,7 @@ description: >-
   full-platform, and offline fixture modes. Do not use for a security-only CISO report.
 metadata:
   role: workflow
-  version: "1.6.6"
+  version: "1.7.0"
 ---
 
 # JFrog Platform Dashboard Skill
@@ -29,17 +29,22 @@ and render. Never calculate financial or platform KPIs in free-form reasoning.
 - Missing, unlicensed, forbidden, partial, and genuine-zero states are distinct.
 - Never represent a projection or benchmark as an observed customer result.
 - Never count the same benefit in more than one value category.
-- Do not ask the platform administrator for currency, platform cost, baselines,
-  adoption coverage, realization factors, or other finance-owned assumptions.
-- The only economic content in the normal workflow is the optional bundled Forrester
-  composite, classified as `benchmark`. State that it is external research, not this
-  customer's savings and not derived from collected JFrog evidence.
+- Do not pressure a platform administrator to invent finance-owned assumptions. A
+  platform administrator may prepare a draft, but Finance or the nominated value owner
+  must approve costs and labor rates; Security or enterprise risk must approve threat
+  frequency and impact assumptions.
+- The main dashboard contains neither customer economic projections nor an external
+  financial benchmark. Never convert TEI values or JFrog activity into customer
+  savings. External studies belong to the separate value-assessment workflow and must
+  disclose their sample, commissioning and applicability limitations.
 - For weekly and monthly runs, lead with the selected period, prior-period movement,
   and trend. Show year-to-date and estate totals only as context.
 - Put report type, inclusive start date, inclusive end date, server, scope, and
   live/fixture provenance in the masthead. Never make the reader infer the period.
-- Build and validate the full capability evidence model before applying profile filters.
-  Profiles hide modules; they do not change collection semantics or calculations.
+- Discover capabilities before selection. A saved instance profile records chosen
+  sections and verified capability states. Custom selection suppresses independent
+  optional collectors such as AppTrust, Access and AI security as well as hiding their
+  report sections. Core collector dependencies remain explicit.
 - A live report run must collect its primary evidence from JFrog again. Never use an
   earlier report, rendered HTML, normalized `data.json`, or product snapshot to fill a
   metric in the new report. Prior validated reports may be read only after the current
@@ -69,8 +74,7 @@ selectable and never share ownership of the same metric:
 - `curation`, `xray`, `apptrust`, `artifactory`, `ai-security`, `access`, `jas`: focused product views.
 
 The full report order is Executive, Trends, Curation, Artifactory, Xray, AppTrust, AI security,
-Access/OIDC, JAS, Runtime, Recommendations, Evidence ledger, and the optional external
-Forrester benchmark at the end. Read the complete
+Access/OIDC, JAS, Runtime, Recommendations, and Evidence ledger. Read the complete
 [product module contract](references/product-modules.md) before adding or changing a
 product metric. AI inventory is an Artifactory subset; JAS exploitability is distinct
 from Xray composition analysis; related evidence may be linked but not summed.
@@ -113,6 +117,19 @@ weekly or monthly activity. Do not attribute a delta between collection-time sna
 to a backdated report period merely because the report labels that period. Label the documented binary-provider cache-fs hit rate
 separately from remote-repository cache reuse.
 
+After a primary report validates, use the optional
+`skills/jfrog-repository-risk-detail` companion when the user requests repository-level
+scan posture. Default to the ten repositories most affected by the report-period Xray
+findings, or accept explicit repository names. This companion stores weekly status
+snapshots outside the primary collection path. Never label the delta in completed,
+failed, pending, scanning or unscanned artifact inventory as scan executions.
+
+When an administrator supplies Artifactory access/request logs downloaded from the SaaS
+UI, normalize them with `scripts/analyze_artifactory_logs.py`. A local file is complete
+period evidence only when its parsed timestamps span both requested boundaries. Do not
+automate undocumented UI endpoints or copy IPs, tokens, request headers, artifact paths
+or raw log lines into report evidence.
+
 For AI Catalog reporting, keep four inventories distinct: governed models (including
 Shadow AI model packages), MCP servers, agent skills, and plugins. Shadow AI currently
 applies to model packages; do not infer shadow skills or shadow MCP usage. Registry
@@ -137,16 +154,27 @@ description, expiry, days remaining and last-use state.
 Every metric card must include a plain-language meaning and why it matters. Keep source
 and formula available as measurement detail rather than using them as the explanation.
 
-Runtime Security is a separate optional module. Collect critical/high, applicable,
-fix-available, runtime-validated, running-image, malicious-package and integrity signals
-only from a supported timestamped source. Never backfill a historical report with a
-current Runtime dashboard value.
+Runtime Security is a separate optional module. The bundled collector completely
+paginates the supported live-images source and reports running-image inventory, Xray
+scan coverage, critical/high occurrences on each image's riskiest running tag,
+applicable-critical image counts, malicious-package flags, integrity violations and
+untrusted registries. Classify it as a separately timestamped current-state snapshot.
+Fix availability and runtime-validation funnel values remain unavailable until a
+supported source returns them. Never backfill a historical report with a current
+Runtime dashboard value.
+The runner archives one successful current-state Runtime snapshot per report period.
+The first snapshot establishes a baseline; a trend is published only after at least
+two comparable snapshots exist. By default, resolve and enrich at most ten top-risk
+running images through the exact Artifactory Docker manifest and Xray artifact summary.
+Use `--runtime-enrich-top 0` to disable the bounded enrichment or a smaller positive
+number to reduce API and storage cost. Never describe the bounded result as coverage
+of every running image.
 
 ## Workflow
 
 For a normal live weekly run, use `scripts/run_live_weekly.py`; do not manually
-assemble the collector chain. The runner always attempts the current Skills security
-collector and always passes its timestamped AI evidence to the merge stage. Supply
+assemble the collector chain. The runner attempts independent optional collectors only
+when their modules are selected. Supply
 same-run supported MCP/model/plugin registry evidence with `--ai-catalog-seed` when
 available. A missing or failed optional asset collector remains explicitly unavailable
 or partial and must never be replaced by AI repository counts.
@@ -155,9 +183,19 @@ or partial and must never be replaced by AI repository counts.
    `scripts/list_jfrog_instances.py`, which lists every server returned by
    `jf config show`. Present all server IDs and URLs as a single-select list, mark the
    CLI default as `(default)`, and ask the user to choose. Do not silently accept the
-   default when several instances exist. Then resolve the period, report profile,
+   default when several instances exist. Run `scripts/discover_capabilities.py` for the
+   selected instance before section selection. Pass its JSON to
+   `scripts/list_report_sections.py --capabilities` so unlicensed, unsupported and
+   permission-denied product sections are not presented as ordinary choices. Show
+   omitted capabilities separately with their exact states. Then resolve the period, report profile,
    timezone and output root step by step before presenting the final confirmation.
-   The normal profile is `Full (recommended)`; alternatives
+   Resolve `scripts/instance_profile.py` next. On first use, propose a capability-aware
+   profile and ask before saving it. On later runs, display the saved instance,
+   timezone, output root, default sections, capability verification time,
+   large-collection policy and economic-model status, then ask whether to use,
+   customize, edit or refresh it.
+
+   The normal profile is `Full available platform (recommended)`; alternatives
    are `Executive` and `Custom`. Do not print the individual section list unless the user
    chooses Custom. Do not ask separate questions for profile and output location.
    Use this host-neutral shape so it works in Claude, Claude Code, Cursor, ChatGPT,
@@ -183,16 +221,24 @@ or partial and must never be replaced by AI repository counts.
    capability. Never claim checkboxes are available unless the current host actually
    provides them. If the initial prompt already names a profile or sections, validate
    it with `--select` and do not ask again.
-   Section selection controls rendering only: collect and validate the full available
-   evidence model, and pass the selected IDs to `run_live_weekly.py --modules`.
+   Pass selected IDs to `run_live_weekly.py --modules`. Selection controls rendering
+   and independent optional collectors. JAS is feature-detected from selected Xray
+   evidence and, when selected, from the documented source repository, commit and scan
+   result APIs. Treat omitted Secrets, IaC or SAST response fields as unavailable rather
+   than zero. Runtime uses the bundled live-images collector when feature detection
+   succeeds; a missing entitlement, permission or supported endpoint remains explicitly
+   unavailable.
 
 2. Resolve mode, profile, cadence, period, timezone, and output path. The default
    live request is the **last completed ISO week (Monday 00:00 through Sunday
    23:59:59) in the report timezone**, regardless of which day it is run. Use
    `scripts/plan_report_run.py`; do not calculate dates in free-form reasoning.
-   Do not request customer financial assumptions. Offer `External Forrester benchmark`
-   as an ordinary optional section. Selecting it adds external research context at the
-   end; deselecting it removes all economic content.
+   Do not include the Forrester TEI financial model in the Full dashboard. The main
+   Skill never asks financial-profile questions or calculates customer ROI. If the user
+   asks for monetary value, external research or ROI,
+   offer the separate `jfrog-platform-value-assessment` companion workflow after the
+   report validates. Pass it structured report JSON or a future `value-evidence.json`;
+   never make it scrape HTML or rerun expensive pagination by default.
 
    Resolve output with `scripts/resolve_report_root.py` after resolving the instance.
    Precedence is an explicit user path, `JFROG_REPORT_ROOT`, a saved per-instance or
@@ -229,6 +275,12 @@ or partial and must never be replaced by AI repository counts.
    Surface the canonical runner's stage progress. It explains that a normal run takes
    approximately one to three minutes and is a good time to get a coffee. Do not expose
    raw page-by-page chatter unless the run fails.
+   Before the runner starts full pagination, it performs the deterministic volume
+   preflight described in [large collection mode](references/large-collection-mode.md).
+   If it exits `20`, pause and show the returned scale, time, storage, memory and token
+   caveats. Offer `Full collection` and `Cancel`; continue only after an explicit Full
+   selection by passing the saved plan and matching acknowledgement fingerprint. A
+   prior report confirmation is not acknowledgement of a newly detected large run.
 5. Validate source evidence and assumptions against the schemas.
 6. Calculate metrics and scenarios with `scripts/generate_report.py`.
 7. Validate the result, inject it into the fixed, versioned `assets/dashboard.html`
@@ -240,6 +292,10 @@ or partial and must never be replaced by AI repository counts.
    archives intersecting the current calendar month and creates the dedicated
    week-over-week trend section.
 8. Explain observed results, projections, limitations, and data gaps separately.
+   Read [software supply chain outcome metrics](references/ssc-metrics.md) for ROI,
+   effectiveness, MTTD, MTTR or framework requests. Report MTTR only from a verified
+   supported resource scope. Keep MTTD unavailable unless both first-known and
+   customer-detection timestamps exist. Never relabel a proxy as MTTD or MTTR.
 9. As the final read-only step, run `scripts/audit_weekly_coverage.py` for the
    previous calendar month. If coverage is complete, say nothing about backfill. If
    weeks are missing, show their complete Monday-Sunday local dates and Curation

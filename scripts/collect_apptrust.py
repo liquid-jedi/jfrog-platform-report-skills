@@ -20,7 +20,10 @@ from pathlib import Path
 
 
 INVENTORY_PAGE = 250
-DETAIL_BATCH = 8
+# Some OneModel deployments reject a query containing more than one aliased
+# getApplication selection even when each selection is valid on its own. Keep
+# detail requests to one application so collection is portable and deterministic.
+DETAIL_BATCH = 1
 
 
 def utc_now() -> str:
@@ -95,21 +98,14 @@ def detail_selection(key: str, alias: str) -> str:
         totalCount
         edges {{ node {{
           version createdAt status releaseStatus currentStageName
-          sla {{ type value message }}
           promotionsConnection(first: 100) {{
             totalCount
             edges {{ node {{ sourceStageName targetStageName status createdAt createdBy messages {{ text }} }} }}
             pageInfo {{ hasNextPage endCursor }}
           }}
-          releasables {{ releasablesCount artifactsCount totalSize }}
+          releasables {{ releasablesCount artifactsCount totalSize sources {{ sourceType }} }}
           sources {{ sourceType }}
-          evidenceSubject {{
-            evidenceConnection(first: 100) {{
-              totalCount
-              edges {{ node {{ predicateSlug predicateCategory verified systemEvidence createdAt stageName }} }}
-              pageInfo {{ hasNextPage endCursor }}
-            }}
-          }}
+          evidenceSubject {{ fullPath }}
         }} }}
         pageInfo {{ hasNextPage endCursor }}
       }}
@@ -184,15 +180,6 @@ def collect_details(client: OneModel, applications: list[dict]) -> tuple[list[di
                     raise RuntimeError(
                         f"AppTrust promotion total mismatch for {item['key']} {version.get('version')}"
                     )
-                evidence = ((version.get("evidenceSubject") or {}).get("evidenceConnection") or {})
-                if (evidence.get("pageInfo") or {}).get("hasNextPage"):
-                    raise RuntimeError(
-                        f"AppTrust evidence pagination incomplete for {item['key']} {version.get('version')}"
-                    )
-                if evidence and len(evidence.get("edges") or []) != int(evidence.get("totalCount") or 0):
-                    raise RuntimeError(
-                        f"AppTrust evidence total mismatch for {item['key']} {version.get('version')}"
-                    )
             detailed.append(item)
     return detailed, len(selected)
 
@@ -202,8 +189,6 @@ def summarize(applications: list[dict], detailed: list[dict], pages: int) -> dic
                 for edge in ((app.get("versionsConnection") or {}).get("edges") or [])]
     promotions = [edge.get("node") or {} for version in versions
                   for edge in ((version.get("promotionsConnection") or {}).get("edges") or [])]
-    evidence = [edge.get("node") or {} for version in versions
-                for edge in ((((version.get("evidenceSubject") or {}).get("evidenceConnection") or {}).get("edges")) or [])]
     high_value_keys = {row.get("key") for row in detailed}
     return {
         "schema_version": "1.0", "status": "available", "collected_at": utc_now(),
@@ -230,16 +215,12 @@ def summarize(applications: list[dict], detailed: list[dict], pages: int) -> dic
             "promotions_total": len(promotions),
             "trusted_releases": sum(str(row.get("releaseStatus")) == "TRUSTED_RELEASE" for row in versions),
         },
-        "evidence": {
-            "records_total": len(evidence), "verified": sum(row.get("verified") is True for row in evidence),
-            "unverified": sum(row.get("verified") is False for row in evidence),
-            "by_predicate": dict(Counter(str(row.get("predicateSlug") or "Unknown") for row in evidence)),
-            "gate_certifications": sum("gate" in str(row.get("predicateSlug") or "").lower() for row in evidence),
-        },
+        "evidence": {"status": "unavailable", "reason": "Evidence records require a separate supported Evidence API collector."},
         "applications": detailed,
         "limitations": [
             "Standard collection enriches only high-value applications; inventory totals cover every visible application.",
             "Application risk requires a deterministic Xray-to-package/build-to-AppTrust join; application inventory alone is not treated as affected risk.",
+            "Evidence verification counts are unavailable from the AppTrust graph query and are not converted to zero.",
         ],
     }
 

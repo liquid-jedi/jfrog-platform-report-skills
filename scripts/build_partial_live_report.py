@@ -21,7 +21,7 @@ def metric(mid, label, value, unit, classification, source, formula="API field")
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--raw-dir", required=True, type=Path)
-    parser.add_argument("--benchmark", required=True, type=Path)
+    parser.add_argument("--benchmark", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--server", required=True)
     parser.add_argument("--date-from", required=True, help="Inclusive ISO date, YYYY-MM-DD")
@@ -32,7 +32,12 @@ def main() -> int:
 
     start = datetime.strptime(args.date_from, "%Y-%m-%d").date()
     end = datetime.strptime(args.date_to, "%Y-%m-%d").date()
-    period_label = start.strftime("%B %Y") if args.cadence == "monthly" else f'{start.strftime("%B %d, %Y").replace(" 0", " ")} – {end.strftime("%B %d, %Y").replace(" 0", " ")}'
+    if args.cadence == "monthly" and start.year == end.year and start.month == end.month:
+        period_label = start.strftime("%B %Y")
+    elif start.year == end.year and start.month == end.month:
+        period_label = f"{start.strftime('%B')} {start.day}–{end.day}, {start.year}"
+    else:
+        period_label = f'{start.strftime("%B %d, %Y").replace(" 0", " ")} – {end.strftime("%B %d, %Y").replace(" 0", " ")}'
 
     repos = load(raw / "ciso-repos-all.json")
     watches = load(raw / "ciso-watches.json")
@@ -42,7 +47,6 @@ def main() -> int:
     curation_policies = load(raw / "ciso-curation-policies.json").get("data", [])
     waivers = load(raw / "ciso-curation-waivers.json")
     diagnostics = load(raw / "ciso-curation-diagnostics.json")
-    benchmark = load(args.benchmark)
 
     indexed = indexed_payload.get("indexed_repos", [])
     non_indexed = indexed_payload.get("non_indexed_repos", [])
@@ -100,14 +104,6 @@ def main() -> int:
     watch_active_pct = round(active_watches / len(watches) * 100, 1) if watches else None
     block_rate = round(len(blocked_rows) / len(curation) * 100, 2) if curation else None
 
-    # Forrester's reduced-vulnerability model: baseline × reduction × value per
-    # vulnerability × risk adjustment. We substitute observed unique blocked
-    # package versions for the baseline and expose the conversion assumption.
-    value_per_unit = 435
-    risk_adjustment = 0.90
-    scenario_factors = {"conservative": 0.25, "expected": 0.50, "optimistic": 1.0}
-    scenario_values = {key: round(unique_blocked * factor * value_per_unit * risk_adjustment, 2) for key, factor in scenario_factors.items()}
-
     report = {
         "schema_version": "0.3",
         "meta": {"title": "JFrog Platform Value & Risk Report", "server_id": args.server, "data_source": "live", "report_type": args.cadence.title(), "period_label": period_label, "date_from": start.strftime("%B %d, %Y").replace(" 0", " "), "date_to": end.strftime("%B %d, %Y").replace(" 0", " "), "generated": date.today().isoformat(), "fallback_used": False, "scope": f"All repositories visible to the configured {args.server} identity"},
@@ -128,22 +124,16 @@ def main() -> int:
             "policy_inventory": {"registered": len(curation_policies), "enabled": len(enabled_policies), "block_active": len(block_policies), "dry_run_active": len(dry_run_policies), "by_risk_type": policy_risks.most_common(), "cache_enforcing": cache_enforcing, "cache_not_enforcing": max(0, len(block_policies) - cache_enforcing)},
             "waivers": waivers
         },
-        "jas": {"status": "available", "metrics": [metric("jas-policies", "Policies with JAS exposure criteria", len(jas_policies), "policies", "observed", "Xray policy inventory")], "note": "Configured exposure criteria—not a count of period JAS findings."},
+        "jas": {"status": "partial", "metrics": [metric("jas-policies", "Policies with JAS exposure criteria", len(jas_policies), "policies", "observed", "Xray policy inventory")],
+                "coverage_reason": "Only JAS policy configuration is available in this partial report; period findings and remediation lifecycle evidence are unavailable.",
+                "note": "Configured exposure criteria are not a count of period JAS findings."},
+        "runtime": {"status": "unsupported", "metrics": [],
+                    "reason": "No stable supported Runtime Security read collector is configured. Private UI endpoints are not scraped.",
+                    "note": "Runtime Security remains unavailable until a supported timestamped collector is configured."},
         "ai_catalog": {"status": "available", "metrics": [metric("ai-repositories-total", "AI and agent repositories", len(ai_repos), "repositories", "observed", "Artifactory inventory")], "repositories_by_type": Counter(row.get("packageType") for row in ai_repos).most_common()},
-        "economic_model": {
-            "source": benchmark["title"], "classification": "projected", "currency": "USD", "confidence": "low", "period": f"{period_label}; not annualized",
-            "baseline": unique_blocked, "baseline_unit": "unique blocked package versions", "formula": "baseline × assumed vulnerability-equivalent conversion × $435 × 90% Forrester risk adjustment", "value_per_unit": 435, "risk_adjustment": 0.90, "adoption_coverage": 1.0, "realization_factor": "scenario conversion factor", "scenarios": scenario_values,
-            "assumptions": ["Each unique blocked package version maps to 0.25, 0.50, or 1.00 avoided vulnerability-equivalent depending on scenario.", "Forrester's $435 average remediation cost and 10% downward risk adjustment are used unchanged."],
-            "applicability": "Illustrative prevention-value scenario only. A blocked package request is not automatically an avoided vulnerability or incident.",
-            "data_gaps": ["No customer remediation cost", "No confirmed vulnerability-to-package mapping", "No incident conversion evidence", "No customer currency selection"],
-            "unavailable_models": [
-                {"name": "Faster vulnerability remediation", "reason": "Period Xray violations and customer remediation hours were unavailable."},
-                {"name": "Developer onboarding", "reason": "Active Curation users are not newly onboarded developers."},
-                {"name": "Tool consolidation", "reason": "Customer legacy-tool and JFrog cost baselines were not supplied."}
-            ],
-            "benchmark_summary": benchmark
-        },
-        "limitations": ["Period Xray violation collection was unavailable in the base collector; no zero was substituted.", "The economic scenario is benchmark-derived and projected, not observed customer value.", "Requester identities can include service tokens as well as people; active users are not license counts.", f"Repository inventory is point-in-time; Curation decisions cover only the {period_label} reporting window."]
+        "economic_model": {"status": "removed", "classification": "unavailable",
+                           "reason": "Economic projections and external benchmarks belong to the separate value-assessment workflow."},
+        "limitations": ["Period Xray violation collection was unavailable in the base collector; no zero was substituted.", "Requester identities can include service tokens as well as people; active users are not license counts.", f"Repository inventory is point-in-time; Curation decisions cover only the {period_label} reporting window."]
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

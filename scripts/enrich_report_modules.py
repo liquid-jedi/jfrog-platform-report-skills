@@ -265,7 +265,7 @@ def main() -> int:
     prior_jas_period = [item for item in report.get("jas", {}).get("metrics", [])
                         if item.get("time_basis") == "period_activity"]
     report["jas"] = {
-        "status": "partial" if applicability else "available",
+        "status": "partial",
         "metrics": [
             metric("jas-policies", "Policies with JAS criteria", len(jas_policies), "policies", "observed", "Xray policy inventory"),
             metric("jas-watch-assignments", "Watches assigned JAS policies", len(jas_watch_names), "watches", "derived", "Xray policies", "distinct policy.watches"),
@@ -280,6 +280,7 @@ def main() -> int:
         "capabilities": capabilities.most_common(),
         "applicability": applicability.most_common(),
         "policy_names": [row.get("name") for row in jas_policies],
+        "coverage_reason": ("JAS policy configuration and applicability evidence are available, but scanner-specific source findings and remediation lifecycle coverage are incomplete." if applicability else "Only JAS policy configuration is available; period findings and remediation lifecycle coverage are not available."),
         "note": ("Live JAS policy configuration and Xray applicability-detail results are included. Secrets, SAST, IaC, scan-age and remediation outcomes still require dedicated findings/lifecycle sources." if applicability else "Live configuration coverage only. Period JAS scans, findings, exploitability, secrets, SAST, IaC and remediation outcomes require a supported findings source and are not inferred from policies.")
     }
 

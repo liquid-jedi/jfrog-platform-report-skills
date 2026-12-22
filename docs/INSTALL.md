@@ -138,7 +138,7 @@ The skill asks one decision at a time. Public examples use only generic instance
    completed week, or explicitly choose a partial current week. The recommended answer
    is the last completed week.
 3. **Choose report scope.** `Full` is recommended. `Executive` is shorter. `Custom`
-   exposes individual sections and the optional Forrester benchmark.
+   exposes individual product sections.
 4. **Confirm timezone.** Accept the detected IANA timezone when it matches the team.
 5. **Choose output location.** Accept `~/jfrog-platform-reports` unless a shared path is
    required.
@@ -193,54 +193,21 @@ in [Troubleshooting](TROUBLESHOOTING.md#an-existing-installation-is-pinned-to-an
 
 Commit `apm.yml` and `apm.lock.yaml` together in a shared workspace.
 
-## Test the modular nightly preview
+## Reusable report profiles
 
-The nightly channel is for evaluating reusable, file-based report profiles—not ordinary
-section selection and not production reporting. Use the stable build for a one-off
-Artifactory + Xray + Curation dashboard. Use the nightly only when testing a profile that
-should repeatedly apply the same visible sections, optional collectors and supported
-repository or JFrog Project scope. Normal unpinned APM installs and upgrades continue to
-resolve the production-ready default branch. Nightly testers must opt in with the exact
-immutable prerelease tag and use a separate APM project.
+Reusable profiles are supported in stable version 1.7.0. A profile can preselect visible
+sections, enable or disable optional collectors, and scope supported metrics to explicit
+Artifactory repositories, JFrog Projects or maintained source-repository mappings.
 
-Create an isolated APM project:
-
-```bash
-mkdir -p ~/jfrog-platform-report-nightly
-cd ~/jfrog-platform-report-nightly
-apm init -y
-```
-
-Install nightly `v1.7.0-nightly.20261118.2` for one installed agent:
-
-```bash
-apm install liquid-jedi/jfrog-platform-report-skills#v1.7.0-nightly.20261118.2 \
-  --target claude
-apm deps list
-apm audit
-```
-
-Replace `claude` with the installed target. Start the selected agent from the same
-directory and enter:
+Start the selected agent from the APM project and enter:
 
 ```text
 Generate weekly JFrog Platform dashboard using the github-engineering profile
 ```
 
-The example profile, supported scope types and current limitations are maintained on the
-[`nightly/customization-profiles`](https://github.com/liquid-jedi/jfrog-platform-report-skills/tree/nightly/customization-profiles)
-branch. Copy the example profile to a customer-owned path before editing it.
-
-Remove the nightly package from the isolated project:
-
-```bash
-apm uninstall liquid-jedi/jfrog-platform-report-skills
-apm deps list
-```
-
-Uninstalling the Skill does not delete generated reports or customer-owned profile
-files. The immutable build is published as a
-[GitHub prerelease](https://github.com/liquid-jedi/jfrog-platform-report-skills/releases/tag/v1.7.0-nightly.20261118.2).
+Copy an example profile to a customer-owned path before editing it. The Skill validates
+the profile schema before collection and displays the effective instance, period, scope
+and collector choices for confirmation.
 
 ## Platform compatibility
 

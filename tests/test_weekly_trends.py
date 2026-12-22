@@ -37,6 +37,30 @@ class WeeklyTrendTests(unittest.TestCase):
         self.assertEqual(series["xray-critical-findings"]["latest_change_percent"], 50.0)
         self.assertEqual(series["xray-critical-findings"]["polarity"], "lower_is_better")
 
+    def test_includes_one_contiguous_prior_week_as_month_boundary_baseline(self):
+        older = report("2026-11-23T00:00:00Z", "2026-11-29T23:59:59Z", 20, 18)
+        baseline = report("2026-11-30T00:00:00Z", "2026-12-06T23:59:59Z", 15, 20)
+        current = report("2026-12-07T00:00:00Z", "2026-12-13T23:59:59Z", 10, 22)
+        value = TRENDS.inject(current, [(Path("older"), older), (Path("baseline"), baseline)],
+                              "2026-12", "UTC")
+        trend = value["weekly_trend"]
+        self.assertEqual([week["period_key"] for week in trend["weeks"]],
+                         ["2026-11-29", "2026-12-06", "2026-12-13"])
+        self.assertTrue(trend["weeks"][0]["baseline"])
+        self.assertFalse(trend["weeks"][1]["baseline"])
+        self.assertFalse(trend["weeks"][2]["baseline"])
+        series = {item["id"]: item for item in trend["series"]}
+        self.assertEqual([point["value"] for point in series["xray-critical-findings"]["points"]],
+                         [20, 15, 10])
+
+    def test_does_not_compare_across_a_missing_week(self):
+        stale = report("2026-11-16T00:00:00Z", "2026-11-22T23:59:59Z", 20, 18)
+        current = report("2026-12-07T00:00:00Z", "2026-12-13T23:59:59Z", 10, 22)
+        value = TRENDS.inject(current, [(Path("stale"), stale)], "2026-12", "UTC")
+        self.assertEqual([week["period_key"] for week in value["weekly_trend"]["weeks"]],
+                         ["2026-12-13"])
+        self.assertEqual(value["weekly_trend"]["series"], [])
+
     def test_excludes_future_archives_and_current_posture_metrics(self):
         current = report("2026-11-02T00:00:00Z", "2026-11-08T23:59:59Z", 10, 20)
         current["access_governance"] = {"metrics": [{

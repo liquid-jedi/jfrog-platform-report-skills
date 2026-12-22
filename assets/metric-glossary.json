@@ -108,5 +108,16 @@
   "runtime-images": {"meaning": "Running image tags assessed by Runtime Security at collection time.", "why": "This establishes the production population behind the risk counts."},
   "runtime-malicious-packages": {"meaning": "Malicious packages identified in currently running images.", "why": "Any non-zero result warrants immediate incident triage and containment."},
   "runtime-critical-applicable": {"meaning": "Critical vulnerabilities confirmed applicable in running images.", "why": "This is a compact executive view of the most actionable production vulnerability risk."},
-  "runtime-integrity-violations": {"meaning": "Running images with evidence of drift or integrity-policy violation.", "why": "Integrity violations can indicate unapproved change or tampering after release."}
+  "runtime-integrity-violations": {"meaning": "Running images with evidence of drift or integrity-policy violation.", "why": "Integrity violations can indicate unapproved change or tampering after release."},
+  "jas-source-repositories": {"meaning": "Git repositories with at least one commit scan dated inside the report period.", "why": "This is direct period scan activity, unlike configuration or a current repository inventory."},
+  "jas-source-commit-scans": {"meaning": "Distinct repository, branch and commit scan records dated inside the report period.", "why": "It shows source scanning activity while avoiding a claim that repeated jobs for the same commit can be distinguished."},
+  "jas-source-cves": {"meaning": "CVE rows returned for unique repository commits scanned during the period.", "why": "This measures findings in source-code scan results and is not the Xray binary backlog."},
+  "jas-source-critical-cves": {"meaning": "Period source CVE rows classified Critical.", "why": "Critical source findings identify the highest-severity portion of the source remediation queue."},
+  "jas-source-fixable-cves": {"meaning": "Period source CVE rows with at least one fixed version on an affected component.", "why": "A known fix version gives engineering a concrete remediation path, but does not prove the fix was applied."},
+  "jas-source-operational-risks": {"meaning": "Operational-risk rows returned by period source-code scan results.", "why": "Maintenance and package-health risk can affect reliability even when no CVE exists."},
+  "jas-source-sbom-components": {"meaning": "SBOM component rows returned by period source-code scan results.", "why": "This provides the dependency population behind source scan findings."},
+  "jas-source-services": {"meaning": "Source service findings returned by period scan results.", "why": "These findings add source-level context without being merged into dependency CVE totals."},
+  "jas-source-secrets": {"meaning": "Secret findings returned by source scans during the period when the API exposed the Secrets field.", "why": "Secrets require rapid validation and rotation; a missing field is unavailable rather than zero."},
+  "jas-source-iac": {"meaning": "Infrastructure-as-code findings returned by source scans during the period when the API exposed the IaC field.", "why": "IaC findings identify risky deployment configuration before release; a missing field is unavailable rather than zero."},
+  "jas-source-sast": {"meaning": "SAST findings returned by source scans during the period when the API exposed the SAST field.", "why": "SAST extends visibility to first-party code defects; a missing field is unavailable rather than zero."}
 }

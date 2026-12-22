@@ -39,6 +39,17 @@ Their metric ownership, cross-module links, and presentation rules are defined i
 [product-modules.md](product-modules.md). Module filtering happens after normalization
 and calculation so focused reports cannot change totals or classifications.
 
+Repository scan-status detail is a companion workflow, not a mandatory product module.
+It runs only after a validated primary report, defaults to the ten repositories most
+affected by period Xray findings, and may instead accept explicit repository names.
+This keeps the primary run bounded while establishing repository-level weekly snapshots.
+Its status deltas describe net inventory movement and are never labelled scan executions.
+
+The JAS source-code collector is different from repository binary scan-status detail.
+It runs as an optional, bounded part of the primary workflow when JAS is selected and
+uses documented Xray Source Code APIs to collect period commit scans and their results.
+It does not generate reports, trigger scans or infer missing scanner output as zero.
+
 ## Delivery sequence
 
 1. Define evidence, assumptions, metric, and report schemas.

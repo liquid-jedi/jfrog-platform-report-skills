@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,6 +49,78 @@ class PublicSampleTests(unittest.TestCase):
         self.assertIn("Print / Save PDF", html)
         self.assertIn('href="#apptrust"', html)
         self.assertIn("Application ownership, lifecycle and release-governance evidence", html)
+
+    def test_navigation_only_lists_selected_sections(self):
+        html = RENDER.static_report(SAMPLE.build(), {"executive", "artifactory", "evidence"})
+        self.assertIn('href="#artifactory"', html)
+        self.assertNotIn('href="#apptrust"', html)
+        self.assertNotIn('href="#xray"', html)
+
+    def test_full_default_excludes_external_benchmark_and_customer_projection(self):
+        self.assertNotIn("benchmark", RENDER.DEFAULT_MODULES)
+        html = RENDER.static_report(SAMPLE.build(), RENDER.DEFAULT_MODULES)
+        self.assertNotIn('id="benchmark"', html)
+        self.assertNotIn("Benchmark-to-dashboard interpretation", html)
+        self.assertNotIn("Forrester Consulting", html)
+        self.assertNotIn('id="economic"', html)
+
+    def test_main_renderer_has_no_economic_or_benchmark_modules(self):
+        self.assertNotIn("economic", RENDER.MODULES)
+        self.assertNotIn("benchmark", RENDER.MODULES)
+        html = RENDER.static_report(SAMPLE.build(), RENDER.MODULES)
+        self.assertNotIn("Value per unit", html)
+        self.assertNotIn("Forrester", html)
+        self.assertNotIn("TEI", html)
+
+    def test_cli_renderer_strips_legacy_benchmark_payload(self):
+        data = SAMPLE.build()
+        data["economic_model"] = {
+            "status": "benchmark",
+            "title": "Legacy Forrester TEI payload",
+            "methodology_inputs": {"example": {"value_per_unit_usd": 10}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            source = directory / "data.json"
+            output = directory / "report.html"
+            source.write_text(json.dumps(data), encoding="utf-8")
+            subprocess.run([
+                sys.executable, str(ROOT / "scripts" / "render_report.py"),
+                "--data", str(source),
+                "--template", str(ROOT / "assets" / "dashboard.html"),
+                "--output", str(output),
+                "--modules", "full",
+            ], check=True, capture_output=True, text=True)
+            html = output.read_text(encoding="utf-8")
+        self.assertNotIn("Legacy Forrester", html)
+        self.assertNotIn("TEI payload", html)
+        self.assertNotIn("value_per_unit_usd", html)
+
+    def test_runtime_unavailability_is_explained_instead_of_hidden(self):
+        data = SAMPLE.build()
+        data["runtime"] = {"status": "unsupported", "metrics": [],
+                           "reason": "No supported Runtime collector is configured.",
+                           "note": "No zero is substituted."}
+        html = RENDER.static_report(data, {"runtime"})
+        self.assertIn('href="#runtime"', html)
+        self.assertIn("Runtime evidence unavailable", html)
+        self.assertIn("No supported Runtime collector is configured", html)
+
+    def test_legacy_cross_month_period_and_missing_coverage_are_normalized(self):
+        data = SAMPLE.build()
+        data["meta"].update({
+            "date_from": "November 30, 2026",
+            "date_to": "December 6, 2026",
+            "period_label": "November 30–6, 2026",
+        })
+        data["jas"] = {"status": "partial", "metrics": [], "note": "Partial source coverage."}
+        data.pop("runtime", None)
+        data["availability_notes"] = [{"area": "Economic context", "current_state": "Legacy Forrester TEI note"}]
+        html = RENDER.static_report(data, {"jas", "runtime"})
+        self.assertIn("November 30 – December 6, 2026", data["meta"]["period_label"])
+        self.assertIn("Coverage status: Partial", html)
+        self.assertIn("Runtime evidence unavailable", html)
+        self.assertNotIn("Legacy Forrester", html)
 
 
 if __name__ == "__main__":

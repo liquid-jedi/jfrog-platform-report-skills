@@ -35,6 +35,16 @@ def format_date(value: datetime) -> str:
     return value.strftime("%B %d, %Y").replace(" 0", " ")
 
 
+def format_period_label(start: datetime, end: datetime, cadence: str) -> str:
+    if cadence == "monthly" and start.year == end.year and start.month == end.month:
+        return start.strftime("%B %Y")
+    if start.date() == end.date():
+        return format_date(start)
+    if start.year == end.year and start.month == end.month:
+        return f"{start.strftime('%B')} {start.day}–{end.day}, {start.year}"
+    return f"{format_date(start)} – {format_date(end)}"
+
+
 def pct(numerator, denominator):
     return None if not denominator else round(numerator / denominator * 100, 2)
 
@@ -52,7 +62,7 @@ def main() -> int:
     zone = ZoneInfo(report_timezone)
     start = datetime.fromisoformat(period["start"].replace("Z", "+00:00")).astimezone(zone)
     end = datetime.fromisoformat(period["end"].replace("Z", "+00:00")).astimezone(zone)
-    period_label = start.strftime("%B %Y") if end.day >= 28 else f"{start.strftime('%B %d').replace(' 0', ' ')}–{end.strftime('%d, %Y').lstrip('0')}"
+    period_label = format_period_label(start, end, evidence["reporting"]["cadence"])
 
     repositories = load(raw / "artifactory-repositories.json")
     storage = load(raw / "artifactory-storage.json")
@@ -185,9 +195,9 @@ def main() -> int:
         curation_scope.get("reason") or "Curation period coverage is complete.",
     ]
     availability_notes = [
-        {"area": "Economic context", "status": "Optional external benchmark",
-         "current_state": "The optional Forrester benchmark stage has not run yet.",
-         "next_step": "The canonical runner attaches external benchmark context only when the section is selected."},
+        {"area": "Value and effectiveness", "status": "Available without commercial inputs",
+         "current_state": "The report uses classified platform adoption, control coverage and outcome metrics.",
+         "next_step": "Build weekly baselines; add a customer-approved value profile only when monetary scenarios are needed."},
         {"area": "Inventory trends", "status": "Baseline established",
          "current_state": "Artifactory, Xray configuration and AI inventory are point-in-time observations.",
          "next_step": "Subsequent archived weekly snapshots enable change and trend comparisons."},
@@ -209,7 +219,8 @@ def main() -> int:
         "schema_version": "0.3",
         "meta": {"title": "JFrog Platform Value & Risk Report", "server_id": evidence["provenance"]["server_id"],
                  "data_source": "live", "report_type": evidence["reporting"]["cadence"].title(),
-                 "period_label": period_label, "date_from": format_date(start), "date_to": format_date(end),
+                 "period_label": period_label, "period_range": period_label,
+                 "date_from": format_date(start), "date_to": format_date(end),
                  "period_start": period["start"], "period_end": period["end"],
                  "timezone": report_timezone,
                  "generated": datetime.now(timezone.utc).date().isoformat(), "fallback_used": False,
@@ -256,10 +267,15 @@ def main() -> int:
                        "repositories_by_type": Counter(str(row.get("packageType")) for row in ai_repos).most_common(),
                        "repositories_by_repository_type": Counter(str(row.get("type") or "unknown") for row in ai_repos).most_common(),
                        "note": f"Current AI repository footprint as of {evidence['ai_catalog']['as_of']}; asset scan status requires a separately timestamped supported collector."},
-        "jas": {"status": "available", "metrics": [metric("jas-policies", "Policies with JAS criteria", len(jas_policies), "policies", "observed", "Xray policy API")],
+        "jas": {"status": "partial", "metrics": [metric("jas-policies", "Policies with JAS criteria", len(jas_policies), "policies", "observed", "Xray policy API")],
                 "capabilities": [], "applicability": [], "policy_names": [row.get("name") for row in jas_policies],
+                "coverage_reason": "JAS configuration is available, but scanner-specific period findings and remediation lifecycle evidence require the optional source-security collector or another supported findings source.",
                 "note": "Current policy configuration only; period JAS findings are not inferred from policy definitions."},
-        "economic_model": {"status": "unavailable", "scenarios": {}, "assumptions": [], "unavailable_models": []},
+        "runtime": {"status": "unsupported", "metrics": [],
+                    "reason": "No stable supported Runtime Security read collector is configured for this Platform version. The report does not scrape private UI endpoints or infer Runtime posture from Xray findings.",
+                    "note": "Runtime Security remains unavailable until a supported timestamped collector is configured."},
+        "economic_model": {"status": "removed", "classification": "unavailable",
+                           "reason": "Economic projections and external benchmarks belong to a separate value-assessment workflow."},
         "limitations": limitations,
         "availability_notes": availability_notes,
         "provenance": evidence["provenance"],

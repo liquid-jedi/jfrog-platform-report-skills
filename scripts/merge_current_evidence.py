@@ -18,6 +18,8 @@ def main():
     parser.add_argument("--ai-catalog-evidence", type=Path)
     parser.add_argument("--access-governance-evidence", type=Path)
     parser.add_argument("--apptrust-evidence", type=Path)
+    parser.add_argument("--source-security-evidence", type=Path)
+    parser.add_argument("--runtime-evidence", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     report = load(args.report)
@@ -121,6 +123,116 @@ def main():
             for metric_id in ("apptrust-critical-unowned", "apptrust-failed-promotions", "apptrust-unverified-evidence"):
                 if metric_id not in existing and by_id.get(metric_id):
                     executive.append(by_id[metric_id])
+
+    if args.source_security_evidence:
+        evidence = load(args.source_security_evidence)
+        values = evidence.get("metrics") or {}
+        status = evidence.get("status") or "unavailable"
+        source_metrics = []
+        definitions = [
+            ("jas-source-repositories", "Git repositories scanned in period", "repositories_scanned_in_period", "repositories", "observed", "distinct repository_id among commits with scan_date inside period"),
+            ("jas-source-commit-scans", "Source commit scan events", "commit_scan_events", "scans", "observed", "distinct repository + branch + commit inside period"),
+            ("jas-source-cves", "Source CVE findings", "cve_findings", "findings", "observed", "sum CVE rows returned for unique repository commits"),
+            ("jas-source-critical-cves", "Critical source CVE findings", "critical_cve_findings", "findings", "derived", "count(source CVE severity = Critical)"),
+            ("jas-source-fixable-cves", "Source CVE findings with a fix", "fixable_cve_findings", "findings", "derived", "count(CVE component has one or more fixed_versions)"),
+            ("jas-source-operational-risks", "Source operational-risk findings", "operational_risk_findings", "findings", "observed", "sum operational_risks rows"),
+            ("jas-source-sbom-components", "Source SBOM components", "sbom_components", "components", "observed", "sum SBOM component rows"),
+            ("jas-source-services", "Source service findings", "source_service_findings", "findings", "observed", "sum services rows returned by source scan results"),
+            ("jas-source-secrets", "Source secret findings", "secret_findings", "findings", "observed", "sum secret findings when the API exposes a Secrets field"),
+            ("jas-source-iac", "Source IaC findings", "iac_findings", "findings", "observed", "sum IaC findings when the API exposes an IaC field"),
+            ("jas-source-sast", "Source SAST findings", "sast_findings", "findings", "observed", "sum SAST findings when the API exposes a SAST field"),
+        ]
+        for mid, label, key, unit, classification, formula in definitions:
+            value = values.get(key)
+            if value is not None:
+                item = metric(mid, label, value, unit, classification,
+                              evidence.get("source", "JFrog Xray source-code scan APIs"), formula)
+                item["time_basis"] = "period_activity"
+                source_metrics.append(item)
+        jas = report.setdefault("jas", {"status": "unavailable", "metrics": []})
+        existing = {item.get("id") for item in jas.setdefault("metrics", [])}
+        jas["metrics"].extend(item for item in source_metrics if item["id"] not in existing)
+        jas["source_scans"] = {
+            "status": status, "collected_at": evidence.get("collected_at"),
+            "period": evidence.get("period"), "scanner_coverage": evidence.get("scanner_coverage") or {},
+            "severity_counts": evidence.get("severity_counts") or {},
+            "collection": evidence.get("collection") or {},
+            "limitations": evidence.get("limitations") or [], "reason": evidence.get("reason"),
+        }
+        unavailable_scanners = sorted(name for name, details in (evidence.get("scanner_coverage") or {}).items()
+                                      if details.get("status") != "available")
+        if status == "available" and not unavailable_scanners:
+            jas["status"] = "available"
+            jas["coverage_reason"] = "Configuration, applicability and all scanner-specific source fields were available for this period."
+        else:
+            jas["status"] = "partial" if status not in {"permission_denied", "unsupported", "collection_failed"} else status
+            missing = ", ".join(name.upper() for name in unavailable_scanners)
+            jas["coverage_reason"] = (
+                f"Source scan evidence was collected, but {missing} fields were not returned and are unavailable rather than zero. "
+                "Binary/release remediation lifecycle evidence is also not collected."
+                if missing else
+                f"Source scan evidence is {status.replace('_', ' ')}; available JAS configuration and applicability evidence remain partial."
+            )
+        prior_note = str(jas.get("note") or "").strip()
+        source_note = (
+            "Period source-code scan evidence is included. Scanner-specific fields are shown only when the API returned them; "
+            "an omitted Secrets, IaC or SAST field is unavailable rather than zero."
+            if status in {"available", "no_data"} else
+            f"Source-code scan evidence is {status.replace('_', ' ')} and is not converted to zero."
+        )
+        jas["note"] = " ".join(part for part in (prior_note, source_note) if part)
+
+    if args.runtime_evidence:
+        evidence = load(args.runtime_evidence)
+        values = evidence.get("metrics") or {}
+        fix_enrichment = evidence.get("fix_enrichment") or {}
+        fix_values = fix_enrichment.get("metrics") or {}
+        definitions = [
+            ("runtime-images", "Running images", "running_images", "images", "observed", "count completely paginated live image rows", "neutral"),
+            ("runtime-scanned-images", "Running images scanned by Xray", "scanned_images", "images", "derived", "count(riskiestTagVulns.isScannedByXray = true)", "good"),
+            ("runtime-unscanned-images", "Running images not scanned by Xray", "unscanned_images", "images", "derived", "running images - scanned images", "bad"),
+            ("runtime-critical-high", "Critical and high occurrences on riskiest tags", "critical_high_vulnerability_occurrences_on_riskiest_tags", "occurrences", "derived", "sum critical + high occurrences on each image's riskiest tag", "bad"),
+            ("runtime-critical-applicable", "Images with critical applicable CVEs", "images_with_critical_applicable_cves", "images", "observed", "Runtime statistics key critical_and_applicable_cves", "bad"),
+            ("runtime-malicious-packages", "Images flagged for malicious packages", "images_with_malicious_packages", "images", "observed", "Runtime statistics key malicious", "bad"),
+            ("runtime-integrity-violations", "Images with integrity violations", "images_with_integrity_violations", "images", "observed", "Runtime statistics key integrity_violation", "bad"),
+            ("runtime-untrusted-images", "Images from untrusted registries", "images_from_untrusted_registries", "images", "observed", "Runtime statistics key untrusted_registry_images", "bad"),
+        ]
+        runtime_metrics = []
+        for mid, label, key, unit, classification, formula, risk_state in definitions:
+            value = values.get(key)
+            if value is not None:
+                item = metric(mid, label, value, unit, classification, evidence.get("source"), formula)
+                item["risk_state"] = risk_state
+                item["time_basis"] = "current_state"
+                runtime_metrics.append(item)
+        for mid, label, key, unit, formula, risk_state in [
+            ("runtime-enriched-images", "Top-risk running images enriched with Xray", "images_enriched", "images",
+             "count successfully resolved through Artifactory manifest and Xray artifact summary", "neutral"),
+            ("runtime-fixable-critical-high", "Fixable critical/high findings in enriched images",
+             "fixable_critical_high_findings", "findings",
+             "count critical/high Xray issues with at least one component fixed_versions value in bounded enrichment", "neutral"),
+            ("runtime-fixable-applicable", "Fixable applicable critical/high findings in enriched images",
+             "fixable_applicable_critical_high_findings", "findings",
+             "count critical/high issues marked applicable with at least one component fixed_versions value in bounded enrichment", "neutral"),
+        ]:
+            value = fix_enrichment.get(key) if key == "images_enriched" else fix_values.get(key)
+            if value is not None and fix_enrichment.get("status") in {"available", "partial"}:
+                item = metric(mid, label, value, unit, "derived", "JFrog Runtime + Artifactory AQL + Xray artifact summary", formula)
+                item["risk_state"] = risk_state
+                item["time_basis"] = "current_state"
+                item["scope"] = fix_enrichment.get("scope_note")
+                runtime_metrics.append(item)
+        report["runtime"] = {
+            "status": evidence.get("status") or "unavailable",
+            "collected_at": evidence.get("collected_at"), "time_basis": "current_state",
+            "metrics": runtime_metrics, "top_risky_images": evidence.get("top_risky_images") or [],
+            "fix_enrichment": fix_enrichment,
+            "running_image_trend": evidence.get("running_image_trend") or [],
+            "trend_status": evidence.get("trend_status") or "unavailable",
+            "limitations": evidence.get("limitations") or [], "reason": evidence.get("reason"),
+            "collection": evidence.get("collection") or {},
+            "note": "Current Runtime posture is timestamped separately from weekly activity. Fixability is bounded to successfully enriched top-risk images; runtime-validation funnel counts remain unavailable unless a supported source returns them.",
+        }
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

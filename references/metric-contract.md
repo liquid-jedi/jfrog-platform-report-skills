@@ -8,7 +8,8 @@ applicability, adoption coverage, realization factor, value per unit, conservati
 expected, and optimistic scenarios, confidence level, and data gaps.
 
 Financial totals use decimal arithmetic and configured currency. Benefit allocation uses
-unique `benefit_keys`; duplicate keys are a validation failure. NPV discounts annual net
-cash flows with a configured rate. ROI is unavailable when total cost is zero. Payback is
-zero when cost is zero, unavailable when benefit is zero, otherwise annual cost divided
-by annual benefit in years.
+unique `benefit_keys`; duplicate keys are a validation failure. Customer value scenarios
+may be shown without an investment basis. NPV, ROI, net benefit and payback are unavailable
+when an approved investment basis is absent or its total is zero. When available, NPV
+discounts annual net cash flows with the configured rate and payback is total first-year
+investment divided by annual benefit.

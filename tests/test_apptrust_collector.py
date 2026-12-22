@@ -61,7 +61,7 @@ class AppTrustCollectorTests(unittest.TestCase):
             **application,
             "versionsConnection": {
                 "totalCount": 101,
-                "edges": [{"node": {"version": "1", "promotionsConnection": {"totalCount": 0, "edges": [], "pageInfo": {"hasNextPage": False}}, "evidenceSubject": {"evidenceConnection": {"totalCount": 0, "edges": [], "pageInfo": {"hasNextPage": False}}}}}],
+                "edges": [{"node": {"version": "1", "promotionsConnection": {"totalCount": 0, "edges": [], "pageInfo": {"hasNextPage": False}}, "evidenceSubject": {"fullPath": "applications/a/1"}}}],
                 "pageInfo": {"hasNextPage": True, "endCursor": "next"},
             },
         }
@@ -69,7 +69,7 @@ class AppTrustCollectorTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "refuses a partial"):
             APPTRUST.collect_details(client, [application])
 
-    def test_summary_preserves_ownership_release_and_evidence_counts(self):
+    def test_summary_preserves_ownership_and_release_counts_without_inventing_evidence(self):
         applications = [
             {"key": "a", "projectKey": "P", "criticality": "critical", "maturityLevel": "production", "owners": []},
             {"key": "b", "projectKey": "P", "criticality": "high", "maturityLevel": "experimental", "owners": [{"name": "team"}]},
@@ -77,14 +77,21 @@ class AppTrustCollectorTests(unittest.TestCase):
         details = [{**applications[0], "versionsConnection": {"edges": [{"node": {
             "version": "1", "currentStageName": "PROD", "releaseStatus": "TRUSTED_RELEASE",
             "promotionsConnection": {"edges": [{"node": {"status": "FAILED"}}]},
-            "evidenceSubject": {"evidenceConnection": {"edges": [{"node": {"predicateSlug": "release-gate", "verified": False}}]}},
+            "evidenceSubject": {"fullPath": "applications/a/1"},
         }}]}}]
         value = APPTRUST.summarize(applications, details, 1)
         self.assertEqual(value["inventory"]["critical_unowned"], 1)
         self.assertEqual(value["release_governance"]["trusted_releases"], 1)
         self.assertEqual(value["release_governance"]["promotion_status"]["FAILED"], 1)
-        self.assertEqual(value["evidence"]["unverified"], 1)
-        self.assertEqual(value["evidence"]["gate_certifications"], 1)
+        self.assertEqual(value["evidence"]["status"], "unavailable")
+        self.assertNotIn("unverified", value["evidence"])
+
+    def test_detail_query_uses_only_documented_apptrust_fields(self):
+        document = APPTRUST.detail_selection("app", "app0")
+        self.assertIn("versionsConnection", document)
+        self.assertIn("evidenceSubject { fullPath }", document)
+        self.assertNotIn("sla {", document)
+        self.assertNotIn("evidenceConnection", document)
 
 
 if __name__ == "__main__":

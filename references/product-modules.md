@@ -125,6 +125,11 @@ exploitability evidence at application/build context.
   backlog; reachable findings with a fix; findings connected to releases.
 - Age, SLA, recurrence, remediation recommendations, and verified Agentic Remediation
   actions when supported. Configuration proves policy presence, not period findings.
+- The optional source-code collector uses the documented repository, commit and commit
+  scan-result APIs. It counts only commits whose `scan_date` is inside the report period,
+  deduplicates finding retrieval by repository and commit, and reports a scanner-specific
+  field only when the API returned that field. A missing Secrets, IaC or SAST field is
+  unavailable rather than a clean result.
 
 ## Runtime Security
 
@@ -144,12 +149,15 @@ exploitability evidence at application/build context.
 - AI asset to Xray/JAS evidence: security posture of an AI asset.
 - JAS remediation to Xray backlog: validated actionable-risk reduction.
 
-One event may appear as linked evidence in multiple modules, but one economic benefit
-key may be allocated only once. Maintain stable identifiers to join evidence instead of
-adding occurrence counts across modules.
+One event may appear as linked evidence in multiple modules. Maintain stable identifiers
+to join evidence instead of adding occurrence counts across modules. Customer financial
+allocation and benefit double-counting controls belong to the separate value-assessment
+workflow, not this dashboard.
 
 ## Renderer module names
 
 `scripts/render_report.py --modules` accepts `executive`, `curation`, `xray`,
-`apptrust`, `artifactory`, `ai-security`, `jas`, `runtime`, `economic`, and `evidence`.
-`all` is the default.
+`apptrust`, `artifactory`, `ai-security`, `access`, `jas`, `runtime`, `recommendations`,
+and `evidence`. The legacy `economic` and `benchmark` renderer IDs remain available only
+for backward compatibility and companion-workflow development. They are not offered by
+the main dashboard workflow and are excluded from `all` and `full`.

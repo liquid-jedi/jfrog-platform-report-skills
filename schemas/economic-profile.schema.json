@@ -20,10 +20,16 @@
     "costs": {
       "type": "object",
       "properties": {
+        "one_time_enablement": {"type": "number", "minimum": 0},
+        "one_time_internal_enablement_labor": {"type": "number", "minimum": 0},
+        "annual_subscription": {"type": "number", "minimum": 0},
+        "annual_customer_operations_labor": {"type": "number", "minimum": 0},
         "implementation_one_time": {"type": "number", "minimum": 0},
+        "implementation_internal_labor": {"type": "number", "minimum": 0},
         "annual_jfrog_license": {"type": "number", "minimum": 0},
         "annual_professional_services": {"type": "number", "minimum": 0},
-        "annual_internal_platform_labor": {"type": "number", "minimum": 0}
+        "annual_internal_platform_labor": {"type": "number", "minimum": 0},
+        "annual_training_change_management": {"type": "number", "minimum": 0}
       },
       "additionalProperties": false
     },
@@ -49,6 +55,9 @@
           "expected_factor": {"type": "number", "minimum": 0},
           "optimistic_factor": {"type": "number", "minimum": 0},
           "confidence": {"enum": ["low", "medium", "high"]}
+          ,"assumptions": {"type": "array", "items": {"type": "string"}}
+          ,"applicability": {"type": "string"}
+          ,"data_gaps": {"type": "array", "items": {"type": "string"}}
         },
         "oneOf": [
           {"required": ["benchmark_unit"], "not": {"required": ["value_per_unit"]}},

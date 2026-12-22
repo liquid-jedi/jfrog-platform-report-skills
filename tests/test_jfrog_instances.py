@@ -12,15 +12,15 @@ SPEC.loader.exec_module(INSTANCES)
 class JFrogInstanceTests(unittest.TestCase):
     def test_parses_all_instances_and_default(self):
         value = INSTANCES.parse_config_show("""
-Server ID: LiquidJedi
-JFrog Platform URL: https://liquidjedi.jfrog.io/
+Server ID: production
+JFrog Platform URL: https://production.example.invalid/
 Default: true
 
-Server ID: solenglatest
-JFrog Platform URL: https://solenglatest.jfrog.io/
+Server ID: staging
+JFrog Platform URL: https://staging.example.invalid/
 Default: false
 """)
-        self.assertEqual([row["id"] for row in value], ["LiquidJedi", "solenglatest"])
+        self.assertEqual([row["id"] for row in value], ["production", "staging"])
         self.assertTrue(value[0]["default"])
         self.assertFalse(value[1]["default"])
 

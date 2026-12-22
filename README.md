@@ -5,7 +5,7 @@
 _Generate a weekly JFrog Platform dashboard with your AI agent._
 
 [![Agent Skill](https://img.shields.io/badge/AGENT%20SKILL-JFROG%20PLATFORM%20DASHBOARD-2ea043?style=for-the-badge&labelColor=555555)](SKILL.md)
-[![Release](https://img.shields.io/badge/RELEASE-v1.6.6-2ea043?style=for-the-badge&labelColor=555555)](https://github.com/liquid-jedi/jfrog-platform-report-skills/releases/tag/v1.6.6)
+[![Release](https://img.shields.io/badge/RELEASE-v1.7.0-2ea043?style=for-the-badge&labelColor=555555)](https://github.com/liquid-jedi/jfrog-platform-report-skills/releases/tag/v1.7.0)
 [![Supported OS](https://img.shields.io/badge/OS-MACOS%20%7C%20LINUX%20%7C%20WSL-2ea043?style=for-the-badge&labelColor=555555)](#requirements)
 [![License](https://img.shields.io/badge/LICENSE-APACHE--2.0-2ea043?style=for-the-badge&labelColor=555555)](LICENSE)
 
@@ -173,7 +173,7 @@ The skill asks one decision at a time. Example instance names below are generic:
    different completed week. A current week is clearly marked partial. Recommended
    answer: `Last completed week`.
 3. **Report scope:** choose `Full`, `Executive`, or `Custom`. Custom lets you select
-   individual product sections and the optional Forrester benchmark. Recommended
+   individual product sections. Recommended
    first-run answer: `Full`.
 4. **Timezone:** accept the detected IANA timezone or enter one such as
    `America/New_York` or `Asia/Singapore`. Recommended answer: accept the detected
@@ -228,51 +228,22 @@ shown in the initial installation command is a package coordinate, not a JFrog s
 
 [Installation details](docs/INSTALL.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
-## Nightly tester preview
+## What is new in v1.7.0
 
-An opt-in nightly is available for teams evaluating declarative report profiles. The
-preview can select dashboard sections, control optional collectors, and scope supported
-metrics to explicit Artifactory repositories, JFrog Projects or customer-maintained
-source repository mappings.
+- Capability discovery now identifies available JFrog products before collection and
+  preserves unlicensed, inaccessible and unavailable states without converting them to zero.
+- Reusable instance and report profiles can standardize sections, collectors and supported
+  repository or project scope across repeated runs.
+- High-volume collection preflight estimates Curation and other large result sets, then asks
+  for explicit acknowledgement before a potentially long full collection.
+- Runtime, JAS, AppTrust, repository scan snapshots and local Artifactory log analysis add
+  richer optional context while remaining feature-detected and read-only.
+- Week labels, trend construction, missing-data handling and report classifications have
+  been tightened for more reliable historical comparison.
+- A companion repository risk detail Skill supports bounded follow-up analysis for top-risk
+  or explicitly named repositories after the primary dashboard completes.
 
-Nightly code is isolated from `main`. Normal unpinned APM installs and upgrades continue
-to receive the production-ready build. Test the preview in a separate APM project and
-use the exact immutable tag:
-
-```bash
-mkdir -p ~/jfrog-platform-report-nightly
-cd ~/jfrog-platform-report-nightly
-apm init -y
-```
-
-```bash
-apm install liquid-jedi/jfrog-platform-report-skills#v1.7.0-nightly.20261118.2 \
-  --target claude
-apm deps list
-apm audit
-```
-
-Replace `claude` with the installed agent target. Start the selected agent in the same
-directory and enter:
-
-```text
-Generate weekly JFrog Platform dashboard using the github-engineering profile
-```
-
-The example profile and its limitations are documented on the
-[`nightly/customization-profiles`](https://github.com/liquid-jedi/jfrog-platform-report-skills/tree/nightly/customization-profiles)
-branch. Copy the example profile to a customer-owned path before editing it.
-
-Remove the preview from the isolated project with:
-
-```bash
-apm uninstall liquid-jedi/jfrog-platform-report-skills
-apm deps list
-```
-
-Uninstalling the Skill does not delete generated dashboards or customer-owned profiles.
-See the [nightly prerelease](https://github.com/liquid-jedi/jfrog-platform-report-skills/releases/tag/v1.7.0-nightly.20261118.2)
-for the exact build and release status.
+See the complete [release notes](CHANGELOG.md#170---2026-12-22).
 
 ## Requirements
 
@@ -315,7 +286,6 @@ only when a choice is required.
 | **Report sections** | Full report | The user may choose Executive or Custom; Custom exposes section selection |
 | **Timezone** | Local IANA timezone, otherwise UTC | When detection is unavailable or the user wants another reporting timezone |
 | **Output location** | Saved per-instance location; first-run recommendation is `~/jfrog-platform-reports` | On first use, or when no location has been configured |
-| **External benchmark** | Optional Forrester TEI composite, clearly labelled as external research | The user can include or exclude this section; no customer finance questionnaire is required |
 | **Missed weekly coverage** | Audited after every successful report | Recoverable missing weeks from the previous calendar month are offered for explicit approval |
 
 ## One report, modular views
@@ -330,8 +300,7 @@ only when a choice is required.
 | **AppTrust** | Which critical applications lack ownership, and what is the release-governance posture? |
 | **AI security** | Which models, MCP servers, skills and plugins are governed, scanned or risky? |
 | **Access & OIDC** | Which tokens need rotation and where is workload identity trusted? |
-| **JAS & Runtime** | Which findings are applicable, exploitable or present in production? |
-| **External Forrester benchmark** | What did the published composite study report, separate from this customer's evidence? |
+| **JAS & Runtime** | Which findings are applicable, which source commits were scanned, which source findings have fixes, and which risks are present in production? |
 | **Recommendations** | Which actions need an owner in the next 7 or 30 days? |
 
 Each tile has a documented interpretation, source boundary, evidence classification
@@ -361,13 +330,6 @@ flowchart LR
 - Current posture and period activity remain separate.
 - Prior reports are used only after current collection, and only for labelled trends.
 - A failed rerun never replaces the last validated report.
-
-## External benchmark, kept separate
-
-The optional final section presents the bundled Forrester TEI composite strictly as
-external **benchmark** context. It is not customer ROI, is not derived from the weekly
-report, and is never presented as realized savings. The normal workflow does not ask a
-platform administrator for finance-owned cost, baseline or realization assumptions.
 
 ## Evidence and safety
 
@@ -406,7 +368,8 @@ The default promoted report is:
 
 ## Custom rendering
 
-Section selection changes presentation, not collection or calculation semantics.
+Section selection controls rendering and independent optional collectors. Core
+Artifactory, Curation and Xray collection remains complete for a normal weekly report.
 
 ```bash
 python3 scripts/list_report_sections.py
@@ -419,6 +382,26 @@ python3 scripts/render_report.py \
   --output /path/to/report.html \
   --modules executive,trend,artifactory,ai-security,recommendations,evidence
 ```
+
+Runtime collection archives one current-state snapshot per report period. The first
+snapshot establishes a baseline; later successful snapshots enable a comparable trend.
+The normal live runner enriches at most ten top-risk running images by resolving the
+exact Docker manifest and requesting its Xray artifact summary. This bounded value can
+be reduced or disabled without removing the Runtime inventory:
+
+```bash
+python3 scripts/run_live_weekly.py <normal weekly arguments> \
+  --runtime-enrich-top 3
+```
+
+```bash
+python3 scripts/run_live_weekly.py <normal weekly arguments> \
+  --runtime-enrich-top 0
+```
+
+The enriched fixable counts apply only to successfully resolved images, not the whole
+Runtime estate. External registries, deleted tags and unindexed manifests remain
+explicit failures rather than zeroes.
 
 Export polished A4 reports from the validated HTML:
 

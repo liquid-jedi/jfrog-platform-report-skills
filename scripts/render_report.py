@@ -5,6 +5,7 @@ import argparse
 import base64
 import html
 import json
+from datetime import datetime
 from pathlib import Path
 
 
@@ -38,19 +39,6 @@ def number(value):
     if isinstance(value, float):
         return f"{value:,.2f}".rstrip("0").rstrip(".")
     return f"{value:,}" if isinstance(value, int) else esc(value)
-
-
-def usd(value):
-    return f"${value:,.0f}" if value is not None else "Unavailable"
-
-
-def currency_value(value, currency):
-    if value is None:
-        return "Unavailable"
-    try:
-        return f"{currency} {float(value):,.0f}"
-    except (TypeError, ValueError):
-        return f"{currency} {value}"
 
 
 def is_adverse_text(value):
@@ -234,28 +222,93 @@ def weekly_trend_panel(model):
     return '<div class="weekly-series">' + ''.join(cards) + '</div>'
 
 
-MODULES = {"executive", "trend", "curation", "xray", "apptrust", "artifactory", "ai-security", "access", "jas", "runtime", "economic", "recommendations", "evidence"}
+MODULES = {"executive", "trend", "curation", "xray", "apptrust", "artifactory", "ai-security", "access", "jas", "runtime", "recommendations", "evidence"}
+DEFAULT_MODULES = set(MODULES)
+
+
+def normalize_legacy_coverage(data):
+    """Upgrade older normalized payloads without inventing product evidence."""
+    meta = data.get("meta") or {}
+    previous_period = meta.get("period_label")
+    try:
+        start = datetime.strptime(meta.get("date_from", ""), "%B %d, %Y")
+        end = datetime.strptime(meta.get("date_to", ""), "%B %d, %Y")
+    except (TypeError, ValueError):
+        pass
+    else:
+        if start.year != end.year:
+            period = f"{start:%B} {start.day}, {start.year} – {end:%B} {end.day}, {end.year}"
+        elif start.month != end.month:
+            period = f"{start:%B} {start.day} – {end:%B} {end.day}, {end.year}"
+        elif start.day == 1 and end.day >= 28:
+            period = f"{start:%B} {start.year}"
+        else:
+            period = f"{start:%B} {start.day}–{end.day}, {start.year}"
+        meta["period_label"] = period
+        meta["period_range"] = period
+        if previous_period and previous_period != period:
+            def replace_period(value):
+                if isinstance(value, dict):
+                    return {key: replace_period(item) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [replace_period(item) for item in value]
+                if isinstance(value, str):
+                    return value.replace(previous_period, period)
+                return value
+            normalized = replace_period(data)
+            data.clear()
+            data.update(normalized)
+            meta = data["meta"]
+    jas = data.get("jas") or {}
+    if jas.get("status") == "partial" and not jas.get("coverage_reason"):
+        jas["coverage_reason"] = (
+            "JAS configuration and applicability evidence are available, but scanner-specific "
+            "source findings or remediation lifecycle evidence are incomplete for this period."
+        )
+    data.setdefault("runtime", {
+        "status": "unsupported",
+        "metrics": [],
+        "reason": "No stable supported Runtime Security read collector is configured for this Platform version. The report does not scrape private UI endpoints or infer Runtime posture from Xray findings.",
+        "note": "Runtime Security remains unavailable until a supported timestamped collector is configured.",
+    })
+    data["availability_notes"] = [
+        row for row in (data.get("availability_notes") or [])
+        if str(row.get("area") or "").strip().lower() != "economic context"
+    ]
 
 
 def static_report(data, enabled=None):
+    normalize_legacy_coverage(data)
     enabled = MODULES if enabled is None else set(enabled)
-    meta, curation, xray, model = data["meta"], data["curation"], data["xray"], data["economic_model"]
+    meta, curation, xray = data["meta"], data["curation"], data["xray"]
     xray_has_findings = any(item.get("id") == "xray-new-findings" for item in xray.get("metrics", []))
     validation = data.get("evidence_revalidation") or {}
     evidence_message = validation.get("message") or (f"Actual {meta['period_label']} evidence captured for the reporting period. Later current-state inventory is excluded." if xray_has_findings else f"Actual {meta['period_label']} evidence is shown where available; missing period evidence is not represented as zero.")
-    nav_items = [("executive","Executive overview"),("curation","Curation"),("artifactory","Artifactory"),("xray","Xray")]
-    if (data.get("apptrust") or {}).get("status") not in {None, "unlicensed", "unsupported", "not_configured"}:
+    nav_items = []
+    if "executive" in enabled:
+        nav_items.append(("executive", "Executive overview"))
+    if "curation" in enabled:
+        nav_items.append(("curation", "Curation"))
+    if "artifactory" in enabled:
+        nav_items.append(("artifactory", "Artifactory"))
+    if "xray" in enabled:
+        nav_items.append(("xray", "Xray"))
+    if "apptrust" in enabled and (data.get("apptrust") or {}).get("status") not in {None, "unlicensed", "unsupported", "not_configured"}:
         nav_items.append(("apptrust", "AppTrust"))
-    if (data.get("ai_catalog") or {}).get("metrics"):
+    if "ai-security" in enabled and (data.get("ai_catalog") or {}).get("metrics"):
         nav_items.append(("ai-security","AI security"))
-    if (data.get("access_governance") or {}).get("metrics"):
+    if "access" in enabled and (data.get("access_governance") or {}).get("metrics"):
         nav_items.append(("access","Access & OIDC"))
-    nav_items.extend([("jas","JAS")])
-    if data.get("weekly_trend") or (data.get("prior_period_comparison") or {}).get("metrics"):
+    if "jas" in enabled:
+        nav_items.append(("jas","JAS"))
+    if "runtime" in enabled and data.get("runtime"):
+        nav_items.append(("runtime", "Runtime"))
+    if "trend" in enabled and (data.get("weekly_trend") or (data.get("prior_period_comparison") or {}).get("metrics")):
         nav_items.append(("trend","Trends"))
-    if model.get("status") in {"benchmark", "projected"}:
-        nav_items.append(("economic", "Forrester benchmark"))
-    nav_items.extend([("recommendations","Recommendations"),("evidence","Evidence notes")])
+    if "recommendations" in enabled:
+        nav_items.append(("recommendations","Recommendations"))
+    if "evidence" in enabled:
+        nav_items.append(("evidence","Evidence notes"))
     access = data.get("access_governance") or {}
     glance_rows = [
         ("Repositories", metric_value(data.get("platform", {}).get("metrics"), "repositories")),
@@ -367,6 +420,24 @@ def static_report(data, enabled=None):
             platform += '<h3 class="subhead">Artifact traffic counters</h3>' + data_table(
                 "Traffic evidence", ["Measure", "Value"], traffic_rows)
             platform += '<p class="footnote">These are cumulative current-state counters captured for future boundary comparisons. They are not attributed to a backdated report period.</p>'
+        local_logs = art.get("local_log_evidence") or {}
+        if local_logs:
+            local_metrics = local_logs.get("metrics") or {}
+            platform += '<h3 class="subhead">Local Artifactory log analysis</h3>'
+            platform += '<div class="split">' + data_table(
+                "Weekly activity", ["Measure", "Value"], [
+                    ("Active authenticated identities", number(local_metrics.get("active_authenticated_identities"))),
+                    ("Access events", number(local_metrics.get("access_events"))),
+                    ("Denied access events", number(local_metrics.get("denied_access_events"))),
+                    ("HTTP error responses", number(local_metrics.get("http_error_responses"))),
+                    ("Request duration p95", (str(local_metrics.get("request_duration_p95_ms")) + " ms") if local_metrics.get("request_duration_p95_ms") is not None else "Unavailable"),
+                ]) + data_table(
+                    "Most active identities", ["Identity", "Observed events"], local_logs.get("top_identities", [])
+                ) + '</div>'
+            platform += '<div style="margin-top:14px">' + data_table(
+                "Repositories with most access events", ["Repository", "Events"], local_logs.get("top_repositories", [])
+            ) + '</div>'
+            platform += f'<div class="callout" style="margin-top:14px">{esc((local_logs.get("coverage") or {}).get("note"))}</div>'
         platform += '<div class="split" style="margin-top:14px">' + bar_panel("Repository types", art.get("repository_types", [])) + bar_panel("Repository package types", art.get("package_types", [])) + '</div>'
         top_storage = [(x["repository"], x["used_space"], x["files"], x["package_type"], x["project"]) for x in art.get("top_storage", [])]
         platform += '<div style="margin-top:14px">' + data_table("Largest repositories by stored bytes", ["Repository", "Storage", "Files", "Package type", "Project"], top_storage) + '</div>'
@@ -383,6 +454,28 @@ def static_report(data, enabled=None):
     if xray.get("violations_by_severity"):
         xray_body += '<h3 class="subhead">Period risk posture</h3><div class="split">' + bar_panel("New violations by severity", xray["violations_by_severity"]) + bar_panel("New violations by type", xray.get("violations_by_type", [])) + '</div>'
         xray_body += '<div class="split" style="margin-top:14px">' + data_table("Most frequent CVEs", ["CVE", "Occurrences"], xray.get("top_cves", [])) + data_table("Most affected repositories", ["Repository", "Affected artifact paths"], xray.get("top_affected_repositories", [])) + '</div>'
+    repository_detail = xray.get("repository_scan_detail") or {}
+    if repository_detail.get("snapshots"):
+        detail_rows = []
+        for snapshot in repository_detail.get("snapshots") or []:
+            status = snapshot.get("scan_status")
+            comparison = snapshot.get("comparison") or {}
+            delta = comparison.get("delta") or {}
+            detail_rows.append((
+                snapshot.get("repository"),
+                number(status.get("done")) if status else "Unavailable",
+                number(status.get("failed")) if status else "Unavailable",
+                number(status.get("pending")) if status else "Unavailable",
+                number(status.get("not_scanned")) if status else "Unavailable",
+                (f'{delta.get("done"):+,}' if delta.get("done") is not None else "Baseline"),
+            ))
+        xray_body += '<h3 class="subhead">Focused repository scan posture</h3>'
+        xray_body += data_table(
+            "Top-risk or selected repository snapshots",
+            ["Repository", "Completed", "Failed", "Pending", "Not scanned", "Completed inventory change"],
+            detail_rows,
+        )
+        xray_body += f'<div class="callout" style="margin-top:14px">{esc(repository_detail.get("interpretation"))}</div>'
     if xray.get("severity_thresholds"):
         governance = xray.get("governance", {})
         xray_body += '<h3 class="subhead">Governance</h3><div class="split">' + bar_panel("Configured minimum-severity thresholds", xray["severity_thresholds"]) + data_table("Policy controls", ["Control", "Rules"], [("Fix-version dependent", governance.get("fix_version_dependent_rules", 0)), ("Applicable CVEs only", governance.get("applicable_only_rules", 0)), ("Not assigned to active watch", len(governance.get("unassigned_policy_names", [])))]) + '</div>'
@@ -423,9 +516,10 @@ def static_report(data, enabled=None):
                 for version in nodes
                 for promotion in ((version.get("promotionsConnection") or {}).get("edges") or [])
             )
-            evidence_count = sum(
-                int((((version.get("evidenceSubject") or {}).get("evidenceConnection") or {}).get("totalCount")) or 0)
-                for version in nodes
+            evidence_count = (
+                sum(int((((version.get("evidenceSubject") or {}).get("evidenceConnection") or {}).get("totalCount")) or 0)
+                    for version in nodes)
+                if attestations.get("status") != "unavailable" else "Unavailable"
             )
             common = (
                 application.get("displayName") or application.get("key"), application.get("projectKey") or "Unassigned",
@@ -510,6 +604,10 @@ def static_report(data, enabled=None):
 
     jas = data["jas"]
     jas_body = leadership_lens("Contextual analysis and advanced security signals that distinguish applicable risk from vulnerable components that are not actionable in context.", "JAS reduces remediation noise and concentrates engineering time on exploitable, reachable or otherwise actionable findings.", "Prioritize applicable findings, refresh incomplete analysis and connect fixes to release work.")
+    if jas.get("coverage_reason"):
+        jas_body += ('<div class="callout neutral" style="margin-top:14px"><strong>Coverage status: '
+                     f'{esc(str(jas.get("status") or "unavailable").replace("_", " ").title())}.</strong> '
+                     f'{esc(jas.get("coverage_reason"))}</div>')
     jas_body += '<h3 class="subhead">Prioritized application risk</h3><div class="grid">' + "".join(map(card, jas["metrics"])) + '</div>'
     if jas.get("capabilities"):
         jas_body += '<div style="margin-top:14px">' + bar_panel("Enabled JAS policy capabilities", jas["capabilities"]) + '</div>'
@@ -517,39 +615,63 @@ def static_report(data, enabled=None):
         jas_body += '<h3 class="subhead">Applicability and prioritization</h3><div style="margin-top:14px">' + bar_panel("Contextual analysis results", jas["applicability"]) + '</div>'
     if jas.get("policy_names"):
         jas_body += '<div style="margin-top:14px">' + data_table("Policies with JAS criteria", ["Policy"], [(x,) for x in jas["policy_names"]]) + '</div>'
+    source_scans = jas.get("source_scans") or {}
+    if source_scans:
+        coverage = source_scans.get("scanner_coverage") or {}
+        coverage_rows = [(name.upper(), details.get("status", "unavailable").replace("_", " "),
+                          details.get("scan_results_exposing_field", 0))
+                         for name, details in sorted(coverage.items())]
+        jas_body += '<h3 class="subhead">Source-code scan coverage</h3>'
+        jas_body += data_table("Scanner evidence returned by the API", ["Scanner", "Evidence status", "Scan results exposing field"], coverage_rows)
+        limitations = source_scans.get("limitations") or []
+        if limitations:
+            jas_body += '<div class="callout neutral" style="margin-top:14px">' + " ".join(esc(item) for item in limitations) + '</div>'
     jas_body += f'<div class="callout" style="margin-top:14px">{esc(jas["note"])}</div>'
     if "jas" in enabled:
         out.append(section("JFrog Advanced Security (JAS)", "Exploitability, advanced scanning coverage and actionable application risk.", jas_body, jas["status"], "jas"))
 
     runtime = data.get("runtime")
-    if runtime and runtime.get("metrics") and "runtime" in enabled:
+    if runtime and "runtime" in enabled:
         runtime_body = leadership_lens("Production image population, vulnerabilities applicable in running workloads, fix availability and integrity signals.", "Runtime context narrows the security queue to exposure that is present in production and can reveal drift after release.", "Escalate malicious or integrity findings and prioritize applicable vulnerabilities with fixes.")
-        runtime_body += '<h3 class="subhead">Vulnerability prioritization</h3><div class="grid">' + "".join(map(card, runtime["metrics"][:4])) + '</div>'
-        runtime_body += '<h3 class="subhead">Live assessment highlights</h3><div class="grid">' + "".join(map(card, runtime["metrics"][4:])) + '</div>'
-        if runtime.get("running_image_trend"):
-            runtime_body += '<div style="margin-top:14px">' + data_table("Running-image risk trend", ["Date", "Running image tags", "Critical/high/applicable"], [(x.get("date"), x.get("running_image_tags"), x.get("critical_high_applicable")) for x in runtime["running_image_trend"]]) + '</div>'
+        if runtime.get("metrics"):
+            runtime_body += '<h3 class="subhead">Vulnerability prioritization</h3><div class="grid">' + "".join(map(card, runtime["metrics"][:4])) + '</div>'
+            runtime_body += '<h3 class="subhead">Live assessment highlights</h3><div class="grid">' + "".join(map(card, runtime["metrics"][4:])) + '</div>'
+            if runtime.get("running_image_trend"):
+                runtime_body += '<div style="margin-top:14px">' + data_table(
+                    "Running-image risk trend",
+                    ["Collected at", "Report period", "Running images", "Xray scanned", "Critical applicable", "Untrusted registry"],
+                    [
+                        (x.get("date"), x.get("period_key"), x.get("running_image_tags"),
+                         x.get("xray_scanned_images"), x.get("critical_high_applicable"),
+                         x.get("untrusted_registry_images"))
+                        for x in runtime["running_image_trend"]
+                    ],
+                ) + '</div>'
+            enrichment = runtime.get("fix_enrichment") or {}
+            if enrichment.get("images"):
+                runtime_body += disclosure(
+                    f"View bounded fix enrichment ({enrichment.get('images_enriched', 0)} images)",
+                    data_table(
+                        "Top-risk running-image fixability",
+                        ["Repository image", "Tag", "Critical/high", "With fix", "Applicable", "Applicable with fix"],
+                        [
+                            (
+                                item.get("repository_path"), item.get("tag"),
+                                item.get("critical_high_findings"), item.get("fixable_critical_high_findings"),
+                                item.get("applicable_critical_high_findings"),
+                                item.get("fixable_applicable_critical_high_findings"),
+                            ) for item in enrichment.get("images") or []
+                        ],
+                    ) + f'<div class="callout neutral" style="margin-top:14px">{esc(enrichment.get("scope_note"))}</div>',
+                    True,
+                )
+            elif enrichment.get("status") not in {None, "not_requested"}:
+                runtime_body += f'<div class="callout neutral" style="margin-top:14px">Runtime fix enrichment is {esc(enrichment.get("status"))}; unavailable values are not converted to zero.</div>'
+        else:
+            runtime_body += ('<div class="callout neutral" style="margin-top:14px"><strong>Runtime evidence unavailable.</strong> '
+                             f'{esc(runtime.get("reason") or "No supported Runtime Security collector returned data for this run.")}</div>')
         runtime_body += f'<div class="callout" style="margin-top:14px">{esc(runtime.get("note"))}</div>'
-        out.append(section("Runtime security prioritization", "Production-only context: running images, applicable vulnerabilities, fixes and integrity signals.", runtime_body, runtime.get("status", "available")))
-
-    economic_section = ""
-    if "economic" in enabled and model.get("status") == "benchmark":
-        summary_econ = model.get("summary") or {}
-        benchmark_cards = [
-            ("Benefits PV", summary_econ.get("benefits_pv_usd")), ("Costs PV", summary_econ.get("costs_pv_usd")),
-            ("Net present value", summary_econ.get("npv_usd")), ("ROI", f'{summary_econ.get("roi_percent")}%'),
-            ("Payback", summary_econ.get("payback")),
-        ]
-        cards_html = '<div class="scenario-grid">' + ''.join(
-            f'<div class="scenario"><span class="tag benchmark">benchmark</span><h3>{esc(label)}</h3><div class="value">{esc(value if label in {"ROI", "Payback"} else currency_value(value, "USD"))}</div><div class="metric-note">Forrester composite organization · not a customer result</div></div>'
-            for label, value in benchmark_cards) + '</div>'
-        categories = data_table("Three-year benefit categories", ["Category", "Present value (USD)"],
-                                [(key.replace("_", " ").title(), currency_value(value, "USD")) for key, value in (model.get("benefit_categories") or {}).items()])
-        composite = data_table("Composite organization", ["Input", "Value"],
-                               [(key.replace("_", " ").title(), value) for key, value in (model.get("composite") or {}).items()])
-        methods = data_table("Reusable TEI methodology inputs", ["Model", "Value per unit", "Risk adjustment", "Source formula"],
-                             [(key.replace("_", " ").title(), currency_value(row.get("value_per_unit_usd"), "USD"), row.get("risk_adjustment"), row.get("source_formula")) for key, row in (model.get("methodology_inputs") or {}).items()])
-        economic_body = f'<div class="callout neutral"><strong>External research only. These figures are not this customer\'s savings and are not derived from this report.</strong> {esc(model.get("disclaimer"))}</div>{cards_html}<div style="margin-top:14px">{categories}</div><div style="margin-top:14px">{composite}</div><div style="margin-top:14px">{methods}</div>'
-        economic_section = section("Forrester TEI benchmark", "Optional external research context, kept separate from all customer-observed evidence.", economic_body, "benchmark", "economic")
+        out.append(section("Runtime security prioritization", "Production-only context: running images, applicable vulnerabilities, fixes and integrity signals.", runtime_body, runtime.get("status", "unavailable"), "runtime"))
 
     summary = data.get("executive_summary") or {}
     actions = []
@@ -576,8 +698,6 @@ def static_report(data, enabled=None):
     ledger = data_table("Evidence classification", ["Area","Classification","Interpretation"], ledger_rows)
     if "evidence" in enabled:
         out.append(section("Methodology & evidence notes", "Compact provenance notes for readers who need to validate interpretation.", ledger + availability + f'<div class="callout neutral" style="margin-top:14px">{limitations}</div>', anchor="evidence"))
-    if economic_section:
-        out.append(economic_section)
     return ''.join(out)
 
 
@@ -586,13 +706,22 @@ def main():
     parser.add_argument("--data", required=True, type=Path)
     parser.add_argument("--template", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--modules", default="all", help="Comma-separated module IDs from assets/report-sections.json; default all")
+    parser.add_argument("--modules", default="full", help="Full or comma-separated dashboard section IDs")
     args = parser.parse_args()
     data = json.loads(args.data.read_text(encoding="utf-8"))
     if data.get("schema_version") != "0.3":
         raise ValueError("report JSON must use schema_version 0.3")
+    # The main dashboard intentionally excludes financial projections and external
+    # benchmarks. Strip legacy payloads as well as their renderer modules so an older
+    # normalized data file cannot reintroduce Forrester/TEI content into a new report.
+    data["economic_model"] = {
+        "status": "removed",
+        "classification": "unavailable",
+        "reason": "Economic projections and external benchmarks belong to the separate value-assessment workflow.",
+    }
+    normalize_legacy_coverage(data)
     template = args.template.read_text(encoding="utf-8")
-    requested = MODULES if args.modules == "all" else {item.strip() for item in args.modules.split(",") if item.strip()}
+    requested = DEFAULT_MODULES if args.modules in {"all", "full"} else {item.strip() for item in args.modules.split(",") if item.strip()}
     unknown = requested - MODULES
     if unknown:
         raise ValueError(f"unknown report modules: {', '.join(sorted(unknown))}")

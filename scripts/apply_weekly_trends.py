@@ -93,6 +93,7 @@ def inject(report: dict, archives: list[tuple[Path, dict]], month: str, timezone
     current_bounds = period(report)
     as_of = current_bounds[1] if current_bounds else end
     candidates: dict[str, tuple[Path, dict, datetime, datetime]] = {}
+    eligible_archives: list[tuple[Path, dict, datetime, datetime]] = []
     for run, item in archives:
         if not is_complete_week(item):
             continue
@@ -100,7 +101,10 @@ def inject(report: dict, archives: list[tuple[Path, dict]], month: str, timezone
         if not bounds:
             continue
         left, right = bounds
-        if right < start or left > end or right > as_of:
+        if right > as_of:
+            continue
+        eligible_archives.append((run, item, left, right))
+        if right < start or left > end:
             continue
         key = right.astimezone(ZoneInfo(timezone_name)).date().isoformat()
         candidates[key] = (run, item, left, right)
@@ -109,9 +113,23 @@ def inject(report: dict, archives: list[tuple[Path, dict]], month: str, timezone
         key = current_bounds[1].astimezone(ZoneInfo(timezone_name)).date().isoformat()
         candidates[key] = (Path("current-run"), report, *current_bounds)
 
+    # A calendar month can begin part-way through an ISO week. Include exactly
+    # one preceding complete week when it is contiguous with the first selected
+    # week. This supplies a truthful WoW baseline without importing the previous
+    # month's full history or comparing across an archive gap.
+    if candidates:
+        earliest_left = min(item[2] for item in candidates.values())
+        preceding = [item for item in eligible_archives
+                     if item[3] < earliest_left and earliest_left - item[3] <= timedelta(seconds=1)]
+        if preceding:
+            run, item, left, right = max(preceding, key=lambda value: value[3])
+            key = right.astimezone(ZoneInfo(timezone_name)).date().isoformat()
+            candidates.setdefault(key, (run, item, left, right))
+
     ordered = sorted(candidates.items())
     weeks = [{"period_key": key, "label": f'W/E {right.astimezone(ZoneInfo(timezone_name)).strftime("%b %d").replace(" 0", " ")}',
-              "period_start": left.isoformat(), "period_end": right.isoformat(), "source_run": str(run)}
+              "period_start": left.isoformat(), "period_end": right.isoformat(), "source_run": str(run),
+              "baseline": right < start}
              for key, (run, _report, left, right) in ordered]
     all_metrics = [metric_map(item[1][1]) for item in ordered]
     ids = sorted(set().union(*(set(values) for values in all_metrics)) if all_metrics else set())
@@ -144,7 +162,7 @@ def inject(report: dict, archives: list[tuple[Path, dict]], month: str, timezone
         "month": month, "month_label": datetime.strptime(month, "%Y-%m").strftime("%B %Y"),
         "timezone": timezone_name, "weeks": weeks, "series": series,
         "current_period_comparable": current_is_complete,
-        "interpretation": "Red indicates an adverse current state or adverse week-over-week direction. Contextual metrics are neutral because movement alone is not good or bad." + excluded_note,
+        "interpretation": "Red indicates an adverse current state or adverse week-over-week direction. Contextual metrics are neutral because movement alone is not good or bad. A contiguous preceding week may be included as the comparison baseline at a month boundary." + excluded_note,
     }
     return report
 

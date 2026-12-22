@@ -11,11 +11,15 @@
 | Build adoption | build-info inventory and recency | MCP or Build Info API | yes | needs live validation |
 | Release lifecycle | Release Bundles/promotions | MCP or Distribution APIs | optional | needs live validation |
 | Xray coverage | indexed resources and violations | JFrog MCP or official Security APIs | no | feasible, optional |
+| Focused repository scan posture | completed, pending, scanning, failed and unscanned artifact inventory for top-risk or user-selected repositories | `GET /xray/api/v1/metrics/repo/status`; companion run after the primary report | no | feasible as bounded weekly snapshots; deltas are status-inventory movement, not scan-execution counts |
 | AppTrust | applications, projects, criticality, maturity and owners | OneModel GraphQL application inventory | no | supported when entitled; cursor-paginated and feature-detected |
-| AppTrust release governance | application versions, stages, release status, promotions and evidence predicates | OneModel GraphQL application detail | no | bounded to high-value applications; an unsupported or truncated detail query is unavailable while complete inventory remains reportable as partial module coverage |
+| AppTrust release governance | application versions, stages, release status and promotions | OneModel GraphQL application detail, one application per request for portable query compatibility | no | validated live and bounded to high-value applications; complete inventory remains reportable if detail enrichment is unavailable |
+| AppTrust Evidence | verified/unverified predicates and gate certifications on application versions | separate supported Evidence API collector | no | data-source gap; OneModel evidence-subject paths are preserved but are not converted into verification counts |
 | Curation value | audit outcomes, policies, waivers | JFrog MCP or official Curation APIs | no | feasible, optional |
-| Advanced Security | contextual, secrets, IaC, SAST | JFrog MCP/Security APIs | no | optional/entitled |
-| Runtime | critical/high, applicable, fix-available, runtime-validated, running images, malicious packages and integrity violations | supported timestamped Runtime collector envelope | no | UI metrics documented; validate a stable read source per platform version, never scrape/guess internal endpoints or backfill history from current posture |
+| Advanced Security source scans | period commit scans, CVEs, fix versions, SBOM, operational risk, Secrets, IaC and SAST when returned | `GET /xray/api/v1/git/repositories`, branch commits and commit scan-results APIs | no | validated on a live test deployment; optional and feature-detected |
+| Runtime | running images, scan coverage, risk flags, vulnerability occurrences on riskiest running tags, untrusted registries and integrity violations | `GET /runtime/api/v1/live/images` with `timePeriod=now`, complete page reconciliation and raw checksums | no | current-state only; fix-version and validated-in-runtime funnel totals remain unavailable until a supported source returns them |
+| Runtime bounded fixability | fixed versions for critical/high issues on top-risk running images | Runtime repository/tag → exact Artifactory Docker manifest via AQL → `POST /xray/api/v2/summary/artifact` | no | validated on a live test deployment; defaults to top 10, preserves per-image failures, and must not be presented as whole-estate coverage |
+| Runtime trend | running images, Xray-scanned images, critical-applicable images and untrusted-registry images over time | one successful archived current-state snapshot per report period | no | first run establishes a baseline; two or more comparable snapshots enable trend; no historical reconstruction |
 | Frogbot | PR findings and remediation | MCP/official integration evidence | no | data-source gap |
 | AI Catalog models | approved model registry and Shadow AI model inventory | AI Catalog model registry/Shadow AI; Artifactory model repositories for stored footprint | no | supported when entitled; Shadow AI currently detects model packages only |
 | AI Catalog MCP | approved MCP servers, custom servers and tool policy | MCP Registry/Agent Guard; custom registration has a documented REST endpoint | no | supported when entitled; registry inventory is distinct from active tool-call usage |
@@ -39,7 +43,8 @@
 | Xray | period violations, severity, affected assets and top CVEs | validated live; bounded per-active-watch pagination and cross-watch deduplication |
 | Xray | resolution, backlog age, SLA, verified fix availability and ignore rules | dedicated normalized collector required |
 | AppTrust | application inventory, project mapping, criticality, maturity and owners | validated live through OneModel GraphQL |
-| AppTrust | high-value application versions, stages, promotions and evidence predicates | supported live bounded enrichment; application inventory remains complete |
+| AppTrust | high-value application versions, stages and promotions | validated live bounded enrichment; application inventory remains complete |
+| AppTrust | application-version Evidence predicates and verification | separate supported Evidence API collector required; unavailable is never converted to zero |
 | AppTrust | application-specific Xray risk, affected builds and fix availability | deterministic Xray-to-artifact/build-to-application join required |
 | Artifactory | repository estate and package types | validated live |
 | Artifactory | storage summary | feasible; live collector path exists |
@@ -53,7 +58,9 @@
 | AI security | active consumption, users and MCP tool calls | separate telemetry gap; registry presence is not usage evidence |
 | JAS | policies containing exposure criteria | validated live configuration evidence |
 | JAS | applicability-detail results from period Xray violations | validated live; preserve every result category |
-| JAS | secrets, SAST, IaC, scan age and remediation | entitlement/API feasibility validation required |
+| JAS | source repository commit scans, source CVEs, fix availability, SBOM and operational risk | validated live through Xray Source Code V1 APIs; period bounded by commit `scan_date` |
+| JAS | Secrets, SAST and IaC source findings | validated live and feature-detected per scan-result response; an omitted scanner field is unavailable, not zero |
+| JAS | binary/release Secrets, SAST, IaC, scan age and remediation | dedicated supported lifecycle source still required |
 | JAS | Agentic Remediation recommendations and accepted fixes | unsupported until verified |
 
 The Xray impact endpoint accepts either `vulnerability`, or package `name` +
@@ -78,3 +85,7 @@ separate unlicensed, forbidden, unsupported, unused, and empty datasets.
   by themselves prove report-period transfer activity.
 - Access/request logs can count successful upload and download events. Cloud detailed
   data-transfer logs are a separate opt-in source and may add storage cost.
+- SaaS administrators may download current Artifactory access/request logs from the UI.
+  `scripts/analyze_artifactory_logs.py` accepts those local files and marks the result
+  complete only when parsed timestamps span both requested period boundaries. It does
+  not automate private UI endpoints.

@@ -20,21 +20,25 @@ def main() -> int:
     args = parser.parse_args()
     report = json.loads(args.report.read_text(encoding="utf-8"))
     benchmark = json.loads(args.benchmark.read_text(encoding="utf-8"))
-    economic, _profile, _resolved_path = build(args.server, benchmark, None)
+    economic, profile, resolved_path = build(args.server, benchmark, None)
     report["economic_model"] = economic
     for note in report.get("availability_notes", []):
         if note.get("area") != "Economic context":
             continue
-        note.update({"status": "Optional external benchmark",
-                     "current_state": "Forrester TEI composite results are external research, not observed or derived customer savings.",
-                     "next_step": "Include or exclude the benchmark section when choosing report sections."})
+        note.update({"status": "Effectiveness available; ROI optional",
+                     "current_state": "Platform effectiveness uses classified JFrog metrics. Financial ROI is not requested from the report operator.",
+                     "next_step": "Use the default effectiveness view; optionally add an approved value profile or the separate external benchmark appendix."})
     report.setdefault("provenance", {})["economic_profile"] = {
-        "resolved_path": None, "configured": False,
-        "status": "benchmark_only",
+        "resolved_path": str(resolved_path), "configured": profile is not None,
+        "status": (profile or {}).get("status", "not_configured"),
         "classification": economic["classification"],
     }
     snapshot = {"schema_version": "1.0", "server_id": args.server,
-                "status": "benchmark_only", "mode": "external_benchmark_context",
+                "status": (profile or {}).get("status", "not_configured"),
+                "mode": (profile or {}).get("mode", "platform_effectiveness"),
+                "profile_id": (profile or {}).get("profile_id"),
+                "profile_path": str(resolved_path),
+                "classification": economic["classification"],
                 "benchmark_id": benchmark["id"]}
     args.profile_snapshot.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

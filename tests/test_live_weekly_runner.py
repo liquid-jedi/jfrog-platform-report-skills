@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -17,6 +18,21 @@ SPEC.loader.exec_module(WEEKLY)
 
 
 class LiveWeeklyRunnerTests(unittest.TestCase):
+    def test_large_collection_requires_full_mode_and_matching_fingerprint(self):
+        plan = {"large_collection": True, "fingerprint": "abc123"}
+        self.assertFalse(WEEKLY.large_collection_authorized(
+            SimpleNamespace(collection_mode="auto", large_collection_ack=None), plan))
+        self.assertFalse(WEEKLY.large_collection_authorized(
+            SimpleNamespace(collection_mode="full", large_collection_ack="wrong"), plan))
+        self.assertTrue(WEEKLY.large_collection_authorized(
+            SimpleNamespace(collection_mode="full", large_collection_ack="abc123"), plan))
+
+    def test_custom_selection_is_collection_aware(self):
+        enabled = WEEKLY.selected_modules("executive,curation,artifactory,xray,access,evidence")
+        self.assertIn("access", enabled)
+        self.assertNotIn("apptrust", enabled)
+        self.assertNotIn("ai-security", enabled)
+
     def test_parallel_collectors_preserve_declared_diagnostic_order(self):
         commands = [[sys.executable, name] for name in ("slow.py", "fast.py", "medium.py")]
 
@@ -63,17 +79,22 @@ class LiveWeeklyRunnerTests(unittest.TestCase):
             self.assertIn("collect_artifactory_traffic.py", names)
             self.assertIn("enrich_report_modules.py", names)
             self.assertIn("apply_traffic_evidence.py", names)
-            self.assertIn("apply_economic_profile.py", names)
-            economic = commands[names.index("apply_economic_profile.py")]
-            self.assertIn("economic-profile.snapshot.json", " ".join(economic))
-            self.assertNotIn("--profile", economic)
+            self.assertNotIn("apply_benchmark_context.py", names)
             self.assertIn("collect_skill_security.py", names)
             self.assertIn("collect_apptrust.py", names)
+            self.assertIn("collect_runtime_security.py", names)
             merge = commands[names.index("merge_current_evidence.py")]
+            self.assertIn("data.traffic.json", " ".join(merge))
             self.assertIn("--ai-catalog-evidence", merge)
             self.assertIn("ai-security.json", " ".join(merge))
             self.assertIn("--apptrust-evidence", merge)
             self.assertIn("apptrust.json", " ".join(merge))
+            self.assertIn("--runtime-evidence", merge)
+            self.assertIn("runtime.json", " ".join(merge))
+            runtime = commands[names.index("collect_runtime_security.py")]
+            self.assertIn("--snapshot-root", runtime)
+            self.assertEqual(runtime[runtime.index("--period-key") + 1], "2026-11-08")
+            self.assertEqual(runtime[runtime.index("--enrich-top") + 1], "10")
             enrich = commands[names.index("enrich_report_modules.py")]
             self.assertEqual(Path(enrich[enrich.index("--violations") + 1]).name, "raw")
             traffic_apply = commands[names.index("apply_traffic_evidence.py")]
@@ -190,6 +211,30 @@ class LiveWeeklyRunnerTests(unittest.TestCase):
             self.assertEqual(metrics["apptrust-applications"], 46)
             self.assertNotIn("apptrust-failed-promotions", metrics)
             self.assertNotIn("apptrust-verified-evidence", metrics)
+
+    def test_merge_adds_bounded_runtime_fixability_and_snapshot_trend(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); report = root / "report.json"; evidence = root / "runtime.json"; output = root / "out.json"
+            report.write_text(json.dumps({"executive_signals": []}))
+            evidence.write_text(json.dumps({
+                "status": "available", "collected_at": "2026-12-13T00:00:00Z", "source": "test",
+                "metrics": {"running_images": 12, "scanned_images": 4, "unscanned_images": 8},
+                "fix_enrichment": {"status": "partial", "images_enriched": 2,
+                    "scope_note": "bounded", "images": [], "metrics": {
+                        "fixable_critical_high_findings": 7,
+                        "fixable_applicable_critical_high_findings": 3}},
+                "running_image_trend": [{"date": "2026-12-13T00:00:00Z", "running_image_tags": 12}],
+                "trend_status": "baseline", "collection": {"complete": True},
+            }))
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "merge_current_evidence.py"), "--report", str(report),
+                            "--runtime-evidence", str(evidence), "--output", str(output)],
+                           check=True, capture_output=True, text=True)
+            runtime = json.loads(output.read_text())["runtime"]
+            metrics = {row["id"]: row["value"] for row in runtime["metrics"]}
+            self.assertEqual(metrics["runtime-fixable-critical-high"], 7)
+            self.assertEqual(metrics["runtime-fixable-applicable"], 3)
+            self.assertEqual(runtime["trend_status"], "baseline")
+            self.assertEqual(len(runtime["running_image_trend"]), 1)
 
 
 if __name__ == "__main__":

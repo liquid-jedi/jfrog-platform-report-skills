@@ -317,14 +317,8 @@ def build():
             "note": "Synthetic production context for sample-report demonstration only.",
         },
         "economic_model": {
-            "status": "benchmark",
-            "disclaimer": "External Forrester TEI composite benchmark. This is not a customer result or customer projection.",
-            "summary": {"benefits_pv_usd": 9970000, "costs_pv_usd": 3200000, "npv_usd": 6770000, "roi_percent": 211, "payback": "Under 6 months"},
-            "benefit_categories": {"developer_productivity": 4100000, "security_risk_reduction": 3020000, "platform_efficiency": 2850000},
-            "composite": {"developers": "2,500", "applications": "450", "analysis_period": "Three years"},
-            "methodology_inputs": {"developer_time": {"value_per_unit_usd": 78, "risk_adjustment": "15%", "source_formula": "Composite benchmark"}},
-            "profile": {"status": "not_configured"},
-            "scenarios": {}, "assumptions": [], "unavailable_models": [],
+            "status": "removed", "classification": "unavailable",
+            "reason": "Economic projections and external benchmarks belong to the separate value-assessment workflow.",
         },
         "current_ai_security": {
             "status": "available", "as_of": "2026-11-01T08:00:00Z",
